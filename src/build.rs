@@ -371,7 +371,8 @@ fn validate_staging_fit(plan: InplacePlan, total: usize, spill: u32) -> Result<(
             .map(|v| v / page * page)
             .context("staged container size overflow")
     };
-    let staged = if plan.base_layout.is_some_and(Nrf52Layout::hybrid_ram) {
+    let hybrid = plan.base_layout.is_some_and(Nrf52Layout::hybrid_ram);
+    let staged = if hybrid {
         // MeshCore always keeps a page in flash for the header, manifest
         // and APRV. Only count space beyond retained RAM when the receiver
         // reports a validated spill estimate. It checks availability again
@@ -384,6 +385,15 @@ fn validate_staging_fit(plan: InplacePlan, total: usize, spill: u32) -> Result<(
     let used = u64::from(plan.memory)
         .checked_add(staged)
         .context("in-place workspace calculation overflow")?;
+    // The OTA runner retries only this specific capacity error after a
+    // read-only query for the receiver's additional staging estimate.
+    if hybrid && used > u64::from(span) {
+        bail!(
+            "in-place: {total}-byte container exceeds authenticated hybrid flash/RAM staging \
+             (0x{:X} workspace plus {staged} bytes page-rounded, span 0x{span:X})",
+            plan.memory
+        );
+    }
     ensure!(
         used <= u64::from(span),
         "in-place: memory 0x{:X} plus the {}-byte container ({} bytes page-rounded) exceeds the authenticated staging span 0x{:X}",
@@ -526,7 +536,10 @@ mod tests {
         };
         assert!(validate_staging_fit(plan, 4096, 0).is_ok());
         assert!(validate_staging_fit(plan, 17 * 4096, 0).is_ok());
-        assert!(validate_staging_fit(plan, 17 * 4096 + 1, 0).is_err());
+        let err = validate_staging_fit(plan, 17 * 4096 + 1, 0).unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("exceeds authenticated hybrid flash/RAM staging"));
         assert!(validate_staging_fit(plan, 18 * 4096, 0).is_err());
         assert!(validate_staging_fit(plan, 22 * 4096, 20480).is_ok());
         assert!(validate_staging_fit(plan, 22 * 4096 + 1, 20480).is_err());
