@@ -270,6 +270,13 @@ Unified RAK images may carry `HYBRID_RAM|AUTO_STORE` (`0x30`): the receiver stag
 flash page above the apply window and up to 64 KiB of the container in retained RAM. The packager
 checks the same page-aligned split before emitting an in-place delta.
 
+If an internal receiver reports `spill=20480` in a fresh `ota ram` reply,
+`--settings-spill 20480` allows that many extra bytes in the fit check.
+Use the actual reported value. The default is zero. Only a hybrid profile
+using the minimum rewrite workspace accepts this estimate. It does not
+change the patch format. The receiving firmware checks allocation again
+before borrowing any pages. OTAFIX 2.4.18 cannot use this extension.
+
 Firmware predating the layout record retains the conservative `0x98000` window. If either image is too large
 for that fallback, the build fails with the required minimum instead of emitting a doomed patch. Use
 `--inplace-memory` only as an explicit compatibility override after verifying the installed bootloader and

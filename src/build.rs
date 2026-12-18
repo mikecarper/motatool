@@ -41,6 +41,7 @@ pub struct Built {
 #[derive(Clone, Copy)]
 struct InplacePlan {
     memory: u32,
+    minimum_workspace: bool,
     /// The running/base firmware determines where this update will be staged and applied.
     base_layout: Option<Nrf52Layout>,
     /// True only when neither authenticated layout pair nor an explicit override was available.
@@ -55,6 +56,12 @@ struct DeltaBuilt {
 }
 
 pub fn build(o: &BuildOpts) -> Result<Built> {
+    build_with_settings_spill(o, 0)
+}
+
+/// An optional live "ota ram" estimate. This changes the fit check only.
+/// The receiver must verify its own allocation before using any free pages.
+pub fn build_with_settings_spill(o: &BuildOpts, spill: u32) -> Result<Built> {
     ensure!(
         o.block_size > 1
             && o.block_size <= MAX_APPLICATION_BLOCK_SIZE
@@ -129,7 +136,9 @@ pub fn build(o: &BuildOpts) -> Result<Built> {
     let total = HEADER_LEN + MFL + leaves_bytes.len() + payload.len() + TRAILER_LEN;
     ensure!(total <= u32::MAX as usize, ".mota container is too large");
     if let Some(plan) = inplace {
-        validate_staging_fit(plan, total)?;
+        validate_staging_fit(plan, total, spill)?;
+    } else {
+        ensure!(spill == 0, "settings spill requires an in-place delta");
     }
     let mut bytes = Vec::with_capacity(total);
     bytes.extend_from_slice(&MAGIC);
@@ -326,12 +335,25 @@ fn plan_inplace(o: &BuildOpts, base_image: &[u8], target_image: &[u8]) -> Result
 
     Ok(InplacePlan {
         memory,
+        minimum_workspace: layout_auto && memory == minimum,
         base_layout,
         legacy_auto,
     })
 }
 
-fn validate_staging_fit(plan: InplacePlan, total: usize) -> Result<()> {
+fn validate_staging_fit(plan: InplacePlan, total: usize, spill: u32) -> Result<()> {
+    if spill != 0 {
+        let layout = plan.base_layout.context("missing settings spill layout")?;
+        ensure!(
+            plan.minimum_workspace
+                && layout.hybrid_ram()
+                && !layout.external_backed()
+                && layout.stage_ceiling == NRF52_APP_END
+                && spill <= 8 * NRF52_INPLACE_SEGMENT
+                && spill % NRF52_INPLACE_SEGMENT == 0,
+            "settings spill requires internal hybrid staging, minimum workspace and 1-8 spare pages"
+        );
+    }
     let span = match plan.base_layout {
         Some(layout) if layout.external_backed() => return Ok(()),
         Some(layout) => layout
@@ -350,22 +372,12 @@ fn validate_staging_fit(plan: InplacePlan, total: usize) -> Result<()> {
             .context("staged container size overflow")
     };
     let staged = if plan.base_layout.is_some_and(Nrf52Layout::hybrid_ram) {
-        // MeshCore keeps at least the first flash page (header, manifest and
-        // APRV) internal, then places at most 64 KiB of the logical tail in
-        // reset-retained SRAM.  Rounding the flash charge, rather than the
-        // whole container, exactly matches its deterministic split planner.
-        let overflow = total.saturating_sub(u64::from(NRF52_HYBRID_RAM_SIZE));
-        let flash_charge = page_round_up(overflow)?.max(page);
-        // A small package may still fit wholly in flash.  The layout flag is
-        // a capability, not a requirement that every transfer use SRAM.
-        if flash_charge < total {
-            ensure!(
-                total - flash_charge <= u64::from(NRF52_HYBRID_RAM_SIZE),
-                "in-place: hybrid RAM suffix exceeds {} bytes",
-                NRF52_HYBRID_RAM_SIZE
-            );
-        }
-        flash_charge
+        // MeshCore always keeps a page in flash for the header, manifest
+        // and APRV. Only count space beyond retained RAM when the receiver
+        // reports a validated spill estimate. It checks availability again
+        // before staging the tail.
+        let tail_capacity = u64::from(NRF52_HYBRID_RAM_SIZE) + u64::from(spill);
+        page_round_up(total.saturating_sub(tail_capacity))?.max(page)
     } else {
         page_round_up(total)?
     };
@@ -428,11 +440,12 @@ mod tests {
         let span = layout.stage_ceiling - layout.app_base;
         let plan = InplacePlan {
             memory: span - 0x1000,
+            minimum_workspace: true,
             base_layout: Some(layout),
             legacy_auto: false,
         };
-        assert!(validate_staging_fit(plan, 4096).is_ok());
-        let err = validate_staging_fit(plan, 4097).unwrap_err().to_string();
+        assert!(validate_staging_fit(plan, 4096, 0).is_ok());
+        let err = validate_staging_fit(plan, 4097, 0).unwrap_err().to_string();
         assert!(err.contains("page-rounded"), "unexpected error: {err}");
     }
 
@@ -446,10 +459,11 @@ mod tests {
         };
         let plan = InplacePlan {
             memory: layout.application_ceiling() - layout.app_base,
+            minimum_workspace: true,
             base_layout: Some(layout),
             legacy_auto: false,
         };
-        assert!(validate_staging_fit(plan, 1_000_000).is_ok());
+        assert!(validate_staging_fit(plan, 1_000_000, 0).is_ok());
     }
 
     #[test]
@@ -463,15 +477,16 @@ mod tests {
         let span = layout.stage_ceiling - layout.app_base;
         let plan = InplacePlan {
             memory: span - 0x2000,
+            minimum_workspace: true,
             base_layout: Some(layout),
             legacy_auto: false,
         };
 
         // An overflow just beyond one page needs a two-page flash prefix.
-        assert!(validate_staging_fit(plan, NRF52_HYBRID_RAM_SIZE as usize + 0x1001).is_ok());
+        assert!(validate_staging_fit(plan, NRF52_HYBRID_RAM_SIZE as usize + 0x1001, 0).is_ok());
         // One byte beyond that two-page band charges a third page and no
         // longer fits beside the selected detools workspace.
-        let err = validate_staging_fit(plan, NRF52_HYBRID_RAM_SIZE as usize + 0x2001)
+        let err = validate_staging_fit(plan, NRF52_HYBRID_RAM_SIZE as usize + 0x2001, 0)
             .unwrap_err()
             .to_string();
         assert!(err.contains("page-rounded"), "unexpected error: {err}");
@@ -487,10 +502,11 @@ mod tests {
         };
         let plan = InplacePlan {
             memory: layout.stage_ceiling - layout.app_base - 0x1000,
+            minimum_workspace: true,
             base_layout: Some(layout),
             legacy_auto: false,
         };
-        assert!(validate_staging_fit(plan, 0x1000).is_ok());
+        assert!(validate_staging_fit(plan, 0x1000, 0).is_ok());
     }
 
     #[test]
@@ -504,12 +520,23 @@ mod tests {
         let span = layout.stage_ceiling - layout.app_base;
         let plan = InplacePlan {
             memory: span - 0x1000,
+            minimum_workspace: true,
             base_layout: Some(layout),
             legacy_auto: false,
         };
-        assert!(validate_staging_fit(plan, 4096).is_ok());
-        assert!(validate_staging_fit(plan, 17 * 4096).is_ok());
-        assert!(validate_staging_fit(plan, 17 * 4096 + 1).is_err());
-        assert!(validate_staging_fit(plan, 18 * 4096).is_err());
+        assert!(validate_staging_fit(plan, 4096, 0).is_ok());
+        assert!(validate_staging_fit(plan, 17 * 4096, 0).is_ok());
+        assert!(validate_staging_fit(plan, 17 * 4096 + 1, 0).is_err());
+        assert!(validate_staging_fit(plan, 18 * 4096, 0).is_err());
+        assert!(validate_staging_fit(plan, 22 * 4096, 20480).is_ok());
+        assert!(validate_staging_fit(plan, 22 * 4096 + 1, 20480).is_err());
+        for invalid in [1, 4095, 32769, 36864] {
+            assert!(validate_staging_fit(plan, 18 * 4096, invalid).is_err());
+        }
+        let oversized = InplacePlan {
+            minimum_workspace: false,
+            ..plan
+        };
+        assert!(validate_staging_fit(oversized, 18 * 4096, 4096).is_err());
     }
 }
