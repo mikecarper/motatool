@@ -6,6 +6,7 @@ use motatool::bootloader::{
     bootloader_version_str, validate_bootloader_image, BootloaderBoard, BootloaderBuildOpts,
     STORAGE_SD_UPDATE,
 };
+use motatool::build::build_with_settings_spill;
 use motatool::crypto::{ed25519_keygen, load_key32};
 use motatool::endf::{pack_version, target_id_for_env, version_str};
 use motatool::format::DEFAULT_BLOCK_SIZE;
@@ -15,7 +16,7 @@ use motatool::serve::{
     SeederCore,
 };
 use motatool::transport::deflate_transport_size;
-use motatool::{build, build_bootloader, targets, verify, BuildOpts, Codec, Manifest, PatchType};
+use motatool::{build_bootloader, targets, verify, BuildOpts, Codec, Manifest, PatchType};
 
 #[derive(Clone, Copy, ValueEnum)]
 enum CliPatchType {
@@ -219,6 +220,9 @@ struct BuildArgs {
     /// records; old images without those records use the conservative 0x98000 legacy window.
     #[arg(long = "inplace-memory")]
     inplace_memory: Option<String>,
+    /// Estimated extra staging bytes from the receiver's live "ota ram" reply.
+    #[arg(long, default_value_t = 0)]
+    settings_spill: u32,
     /// In-place segment size in bytes (default one nRF52 flash page).
     #[arg(long = "segment-size", default_value_t = 4096)]
     segment_size: u32,
@@ -377,24 +381,27 @@ fn cmd_build(a: BuildArgs) -> Result<()> {
     let fw_version = a.fw_version.as_deref().map(pack_version).transpose()?;
     let sign_seed = a.sign.as_deref().map(load_key32).transpose()?;
 
-    let built = build(&BuildOpts {
-        fw,
-        base,
-        patch_type: a.patch_type.into(),
-        inplace_memory: a
-            .inplace_memory
-            .as_deref()
-            .map(parse_u32_auto)
-            .transpose()
-            .context("--inplace-memory")?,
-        segment_size: a.segment_size,
-        target_id,
-        fw_version,
-        hw_id: a.hw_id,
-        sign_seed,
-        block_size: a.block_size,
-        force: a.force,
-    })?;
+    let built = build_with_settings_spill(
+        &BuildOpts {
+            fw,
+            base,
+            patch_type: a.patch_type.into(),
+            inplace_memory: a
+                .inplace_memory
+                .as_deref()
+                .map(parse_u32_auto)
+                .transpose()
+                .context("--inplace-memory")?,
+            segment_size: a.segment_size,
+            target_id,
+            fw_version,
+            hw_id: a.hw_id,
+            sign_seed,
+            block_size: a.block_size,
+            force: a.force,
+        },
+        a.settings_spill,
+    )?;
 
     // sanity: our own output must verify.
     let problems = verify(&built.bytes);

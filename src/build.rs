@@ -41,6 +41,7 @@ pub struct Built {
 #[derive(Clone, Copy)]
 struct InplacePlan {
     memory: u32,
+    minimum_workspace: bool,
     /// The running/base firmware determines where this update will be staged and applied.
     base_layout: Option<Nrf52Layout>,
     /// True only when neither authenticated layout pair nor an explicit override was available.
@@ -55,6 +56,12 @@ struct DeltaBuilt {
 }
 
 pub fn build(o: &BuildOpts) -> Result<Built> {
+    build_with_settings_spill(o, 0)
+}
+
+/// An optional live "ota ram" estimate. This changes the fit check only.
+/// The receiver must verify its own allocation before using any free pages.
+pub fn build_with_settings_spill(o: &BuildOpts, spill: u32) -> Result<Built> {
     ensure!(
         o.block_size > 1
             && o.block_size <= MAX_APPLICATION_BLOCK_SIZE
@@ -129,7 +136,9 @@ pub fn build(o: &BuildOpts) -> Result<Built> {
     let total = HEADER_LEN + MFL + leaves_bytes.len() + payload.len() + TRAILER_LEN;
     ensure!(total <= u32::MAX as usize, ".mota container is too large");
     if let Some(plan) = inplace {
-        validate_staging_fit(plan, total)?;
+        validate_staging_fit(plan, total, spill)?;
+    } else {
+        ensure!(spill == 0, "settings spill requires an in-place delta");
     }
     let mut bytes = Vec::with_capacity(total);
     bytes.extend_from_slice(&MAGIC);
@@ -326,12 +335,25 @@ fn plan_inplace(o: &BuildOpts, base_image: &[u8], target_image: &[u8]) -> Result
 
     Ok(InplacePlan {
         memory,
+        minimum_workspace: layout_auto && memory == minimum,
         base_layout,
         legacy_auto,
     })
 }
 
-fn validate_staging_fit(plan: InplacePlan, total: usize) -> Result<()> {
+fn validate_staging_fit(plan: InplacePlan, total: usize, spill: u32) -> Result<()> {
+    if spill != 0 {
+        let layout = plan.base_layout.context("missing settings spill layout")?;
+        ensure!(
+            plan.minimum_workspace
+                && layout.hybrid_ram()
+                && !layout.external_backed()
+                && layout.stage_ceiling == NRF52_APP_END
+                && spill <= 8 * NRF52_INPLACE_SEGMENT
+                && spill % NRF52_INPLACE_SEGMENT == 0,
+            "settings spill requires internal hybrid staging, minimum workspace and 1-8 spare pages"
+        );
+    }
     let span = match plan.base_layout {
         Some(layout) if layout.external_backed() => return Ok(()),
         Some(layout) => layout
@@ -364,9 +386,10 @@ fn validate_staging_fit(plan: InplacePlan, total: usize) -> Result<()> {
                 let flash_available = u64::from(span)
                     .checked_sub(u64::from(plan.memory))
                     .context("invalid nRF52 hybrid staging span")?;
+                let flash_len = flash_len.min(flash_available);
                 let ram_len = total.saturating_sub(flash_len);
                 ensure!(
-                    flash_len <= flash_available && ram_len > 0 && ram_len <= 65_536,
+                    flash_len >= page && ram_len > 0 && ram_len <= 65_536 + u64::from(spill),
                     "in-place: {}-byte container exceeds authenticated hybrid flash/RAM staging",
                     total
                 );
@@ -430,11 +453,12 @@ mod tests {
         let span = layout.stage_ceiling - layout.app_base;
         let plan = InplacePlan {
             memory: span - 0x1000,
+            minimum_workspace: true,
             base_layout: Some(layout),
             legacy_auto: false,
         };
-        assert!(validate_staging_fit(plan, 4096).is_ok());
-        let err = validate_staging_fit(plan, 4097).unwrap_err().to_string();
+        assert!(validate_staging_fit(plan, 4096, 0).is_ok());
+        let err = validate_staging_fit(plan, 4097, 0).unwrap_err().to_string();
         assert!(err.contains("page-rounded"), "unexpected error: {err}");
     }
 
@@ -448,10 +472,11 @@ mod tests {
         };
         let plan = InplacePlan {
             memory: layout.application_ceiling() - layout.app_base,
+            minimum_workspace: true,
             base_layout: Some(layout),
             legacy_auto: false,
         };
-        assert!(validate_staging_fit(plan, 1_000_000).is_ok());
+        assert!(validate_staging_fit(plan, 1_000_000, 0).is_ok());
     }
 
     #[test]
@@ -465,12 +490,23 @@ mod tests {
         let span = layout.stage_ceiling - layout.app_base;
         let plan = InplacePlan {
             memory: span - 0x1000,
+            minimum_workspace: true,
             base_layout: Some(layout),
             legacy_auto: false,
         };
-        assert!(validate_staging_fit(plan, 4096).is_ok());
-        assert!(validate_staging_fit(plan, 17 * 4096).is_ok());
-        assert!(validate_staging_fit(plan, 17 * 4096 + 1).is_err());
-        assert!(validate_staging_fit(plan, 18 * 4096).is_err());
+        assert!(validate_staging_fit(plan, 4096, 0).is_ok());
+        assert!(validate_staging_fit(plan, 17 * 4096, 0).is_ok());
+        assert!(validate_staging_fit(plan, 17 * 4096 + 1, 0).is_err());
+        assert!(validate_staging_fit(plan, 18 * 4096, 0).is_err());
+        assert!(validate_staging_fit(plan, 22 * 4096, 20480).is_ok());
+        assert!(validate_staging_fit(plan, 22 * 4096 + 1, 20480).is_err());
+        for invalid in [1, 4095, 32769, 36864] {
+            assert!(validate_staging_fit(plan, 18 * 4096, invalid).is_err());
+        }
+        let oversized = InplacePlan {
+            minimum_workspace: false,
+            ..plan
+        };
+        assert!(validate_staging_fit(oversized, 18 * 4096, 4096).is_err());
     }
 }
