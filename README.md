@@ -270,6 +270,13 @@ Unified RAK images may carry `HYBRID_RAM|AUTO_STORE` (`0x30`): the receiver stag
 flash page above the apply window and up to 64 KiB of the container in retained RAM. The packager
 checks the same page-aligned split before emitting an in-place delta.
 
+For a Unified RAK4631 or RAK3401 running on external flash, check
+`ota self` for both `QSPI store:2048K` and `QSPI apply OK`. Pass
+`--rak-qspi-kib 2048` with the actual reported KiB count. This reserves
+space for the rollback image in external flash and the journal in internal
+flash. Both images must have matching Unified target IDs and adaptive
+layouts. Omit the option if the receiver has no confirmed QSPI capacity.
+
 If an internal receiver reports `spill=20480` in a fresh `ota ram` reply,
 `--settings-spill 20480` allows that many extra bytes in the fit check.
 Use the actual reported value. The default is zero. Only a hybrid profile

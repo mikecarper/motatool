@@ -90,3 +90,79 @@ fn layout_auto_sizing_rejects_cross_softdevice_app_addresses() {
         .to_string();
     assert!(err.contains("cross-SoftDevice"), "unexpected error: {err}");
 }
+
+#[test]
+fn unified_rak_uses_only_confirmed_qspi_for_container() {
+    use motatool::build::build_with_staging;
+    use motatool::endf::target_id_for_env;
+    use motatool::format::{NRF52_LAYOUT_FLAG_AUTO_STORE, NRF52_LAYOUT_FLAG_HYBRID_RAM};
+
+    let adaptive = NRF52_LAYOUT_FLAG_AUTO_STORE | NRF52_LAYOUT_FLAG_HYBRID_RAM;
+    let make = |hw: &str, env: &str, flags: u8, salt: u8| {
+        let layout = Nrf52Layout {
+            app_base: NRF52_APP_BASE_S140_V7,
+            linked_app_end: NRF52_APP_END,
+            stage_ceiling: NRF52_APP_END,
+            flags,
+        };
+        let mut body: Vec<u8> = (0_u32..2500)
+            .flat_map(|i| {
+                let seed = (i * 10 + u32::from(salt)).to_le_bytes();
+                motatool::crypto::sha256(&seed)
+            })
+            .collect();
+        body.extend_from_slice(&build_nrf52_layout(layout).unwrap());
+        ensure_endf(
+            &body,
+            &FwIdent {
+                target_id: target_id_for_env(env),
+                hw_id: hw.into(),
+                ..ident()
+            },
+        )
+        .0
+    };
+    for (hw, env) in [
+        ("RAK4631", "RAK_4631_repeater_unified_lora_ota"),
+        ("RAK_3401", "RAK_3401_repeater_unified_lora_ota"),
+    ] {
+        let mut o = opts(make(hw, env, adaptive, 1), make(hw, env, adaptive, 2));
+        // A large delta exceeds retained RAM plus the last internal page.
+        let span = NRF52_APP_END - NRF52_APP_BASE_S140_V7 - NRF52_INPLACE_SEGMENT;
+        o.inplace_memory = Some(span);
+        assert!(build(&o)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("hybrid flash/RAM"));
+        let large = build_with_staging(&o, 0, Some(2048)).unwrap();
+        assert_eq!(large.inplace_memory, Some(span));
+        assert!(build_with_staging(&o, 0, Some(100)).is_err());
+        assert!(build_with_staging(&o, 0, Some(2047)).is_err());
+        assert!(build_with_staging(&o, 4096, Some(2048)).is_err());
+        o.inplace_memory = Some(span + NRF52_INPLACE_SEGMENT);
+        assert!(build_with_staging(&o, 0, Some(2048)).is_err());
+        o.inplace_memory = None;
+        assert_eq!(
+            build(&o).unwrap().bytes,
+            build_with_staging(&o, 0, Some(2048)).unwrap().bytes
+        );
+        o.force = true;
+        assert!(build_with_staging(&o, 0, Some(2048)).is_err());
+        o.force = false;
+        o.patch_type = PatchType::Sequential;
+        assert!(build_with_staging(&o, 0, Some(2048)).is_err());
+        o.patch_type = PatchType::InPlace;
+        for bad in [
+            make(hw, env, 0, 2),
+            make(hw, "other", adaptive, 2),
+            make("other", env, adaptive, 2),
+            vec![0; 10],
+        ] {
+            o.base = Some(bad);
+            assert!(build_with_staging(&o, 0, Some(2048)).is_err());
+        }
+        o.base = None;
+        assert!(build_with_staging(&o, 0, Some(2048)).is_err());
+    }
+}

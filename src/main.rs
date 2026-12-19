@@ -6,7 +6,7 @@ use motatool::bootloader::{
     bootloader_version_str, validate_bootloader_image, BootloaderBoard, BootloaderBuildOpts,
     STORAGE_SD_UPDATE,
 };
-use motatool::build::build_with_settings_spill;
+use motatool::build::build_with_staging;
 use motatool::crypto::{ed25519_keygen, load_key32};
 use motatool::endf::{pack_version, target_id_for_env, version_str};
 use motatool::format::DEFAULT_BLOCK_SIZE;
@@ -223,6 +223,10 @@ struct BuildArgs {
     /// Estimated extra staging bytes from the receiver's live "ota ram" reply.
     #[arg(long, default_value_t = 0)]
     settings_spill: u32,
+    /// Unified RAK in-place delta only: available QSPI KiB from the receiver's
+    /// "ota self" reply. Use only with confirmed QSPI apply support.
+    #[arg(long, conflicts_with_all = ["settings_spill", "force"])]
+    rak_qspi_kib: Option<u32>,
     /// In-place segment size in bytes (default one nRF52 flash page).
     #[arg(long = "segment-size", default_value_t = 4096)]
     segment_size: u32,
@@ -387,7 +391,7 @@ fn cmd_build(a: BuildArgs) -> Result<()> {
     let fw_version = a.fw_version.as_deref().map(pack_version).transpose()?;
     let sign_seed = a.sign.as_deref().map(load_key32).transpose()?;
 
-    let built = build_with_settings_spill(
+    let built = build_with_staging(
         &BuildOpts {
             fw,
             base,
@@ -407,6 +411,7 @@ fn cmd_build(a: BuildArgs) -> Result<()> {
             force: a.force,
         },
         a.settings_spill,
+        a.rak_qspi_kib,
     )?;
 
     // sanity: our own output must verify.

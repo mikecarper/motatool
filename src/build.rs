@@ -8,7 +8,8 @@
 use crate::crypto::{ed25519_public_from_seed, ed25519_sign, sha256};
 use crate::encode::PatchType;
 use crate::endf::{
-    ensure_endf, has_endf, parse_ident, parse_nrf52_layout, version_str, Nrf52Layout,
+    ensure_endf, has_endf, parse_ident, parse_nrf52_layout, target_id_for_env, version_str,
+    Nrf52Layout,
 };
 use crate::format::*;
 use crate::merkle;
@@ -62,6 +63,43 @@ pub fn build(o: &BuildOpts) -> Result<Built> {
 /// An optional live "ota ram" estimate. This changes the fit check only.
 /// The receiver must verify its own allocation before using any free pages.
 pub fn build_with_settings_spill(o: &BuildOpts, spill: u32) -> Result<Built> {
+    build_with_staging(o, spill, None)
+}
+
+/// An adaptive RAK image describes the internal fallback even when a live
+/// receiver selected external flash. Only the container changes location.
+/// Application and patch workspace bounds still come from plan_inplace.
+pub fn build_with_staging(o: &BuildOpts, spill: u32, rak_qspi_kib: Option<u32>) -> Result<Built> {
+    if let Some(kib) = rak_qspi_kib {
+        ensure!(
+            matches!(o.patch_type, PatchType::InPlace)
+                && spill == 0 && !o.force && o.hw_id.is_none() && o.target_id.is_none(),
+            "RAK QSPI requires an in-place delta without settings spill, force or identity overrides"
+        );
+        ensure!(
+            (4..=16384).contains(&kib) && kib % 4 == 0,
+            "invalid RAK QSPI staging capacity (expected whole 4 KiB pages, up to 16 MiB)"
+        );
+        let base = o
+            .base
+            .as_deref()
+            .context("RAK QSPI requires a base image")?;
+        let from = parse_ident(base);
+        let to = parse_ident(&o.fw);
+        let env = match from.hw_id.as_str() {
+            "RAK4631" => "RAK_4631_repeater_unified_lora_ota",
+            "RAK_3401" => "RAK_3401_repeater_unified_lora_ota",
+            _ => bail!("RAK QSPI requires a Unified RAK base image"),
+        };
+        ensure!(
+            from.target_id == target_id_for_env(env)
+                && from.target_id == to.target_id
+                && from.hw_id == to.hw_id
+                && parse_nrf52_layout(base)?.is_some_and(Nrf52Layout::auto_store)
+                && parse_nrf52_layout(&o.fw)?.is_some_and(Nrf52Layout::auto_store),
+            "RAK QSPI requires matching Unified RAK identities and adaptive layouts"
+        );
+    }
     ensure!(
         o.block_size > 1
             && o.block_size <= MAX_APPLICATION_BLOCK_SIZE
@@ -135,7 +173,23 @@ pub fn build_with_settings_spill(o: &BuildOpts, spill: u32) -> Result<Built> {
     let leaves_bytes: Vec<u8> = leaves.into_iter().flatten().collect();
     let total = HEADER_LEN + MFL + leaves_bytes.len() + payload.len() + TRAILER_LEN;
     ensure!(total <= u32::MAX as usize, ".mota container is too large");
-    if let Some(plan) = inplace {
+    if let Some(kib) = rak_qspi_kib {
+        let plan = inplace.context("missing RAK in-place plan")?;
+        let layout = plan.base_layout.context("missing RAK base layout")?;
+        let page = NRF52_INPLACE_SEGMENT;
+        // Keep the final internal page for the rollback journal. External flash
+        // stores the page-rounded package followed by a copy of the running app.
+        ensure!(
+            plan.memory + page <= layout.stage_ceiling - layout.app_base,
+            "RAK QSPI workspace overlaps rollback journal"
+        );
+        let base_len = o.base.as_ref().context("missing RAK base image")?.len();
+        let required = total.div_ceil(page as usize) + base_len.div_ceil(page as usize);
+        ensure!(
+            required <= (kib / 4) as usize,
+            "container and rollback image require {required} pages, exceeding {kib} KiB of RAK QSPI staging"
+        );
+    } else if let Some(plan) = inplace {
         validate_staging_fit(plan, total, spill)?;
     } else {
         ensure!(spill == 0, "settings spill requires an in-place delta");
