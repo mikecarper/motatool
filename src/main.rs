@@ -223,9 +223,9 @@ struct BuildArgs {
     /// Estimated extra staging bytes from the receiver's live "ota ram" reply.
     #[arg(long, default_value_t = 0)]
     settings_spill: u32,
-    /// Signed GP24 RAK3401 or T096 delta only, reporting preapp=98304 in "ota ram".
+    /// Signed RAK3401/T096 delta only, with live preapp=98304 (GP24) or preapp=151552 (GP37) in "ota ram".
     #[arg(long, requires = "settings_spill", conflicts_with = "rak_qspi_kib",
-          value_parser = clap::value_parser!(u32).range(98304..=98304))]
+          value_parser = parse_preapp_spill)]
     preapp_spill: Option<u32>,
     /// Unified RAK in-place delta only: available QSPI KiB from the receiver's
     /// "ota self" reply. Use only with confirmed QSPI apply support.
@@ -371,6 +371,13 @@ fn cmd_transport_size(a: TransportSizeArgs) -> Result<()> {
         size.data_packets,
     );
     Ok(())
+}
+
+fn parse_preapp_spill(s: &str) -> Result<u32> {
+    match s {
+        "98304" | "151552" => Ok(s.parse()?),
+        _ => anyhow::bail!("expected the exact GP24 or GP37 live preapp estimate"),
+    }
 }
 
 fn parse_u32_auto(s: &str) -> Result<u32> {

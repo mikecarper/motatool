@@ -303,6 +303,16 @@ Each must use the internal hybrid layout at `0x26000` and fit within
 The example limit then rises to 272 KiB. These two target IDs require
 a signed in-place delta even when the package fits without extra pages.
 
+Experimental GP37 instead uses `MCRFSD37`, `RAK_3401` (`0x5A340110`) or
+`Heltec_t096` (`0x5A009610`). The same signature, layout and 696 KiB limit
+apply. Try the live settings estimate alone first. Only if the package
+still needs space and `ota ram` reports `spill=24576 preapp=151552`, use
+`--settings-spill 24576 --preapp-spill 151552`. With two 696 KiB images,
+the limit rises from 180 KiB to 328 KiB. Use the actual receiver values.
+The 37 pages start at `0x1000` and include S140. The receiver offers them
+only when lending was explicitly enabled or S140 is already absent.
+The build command never enables lending or modifies the receiver.
+
 Firmware predating the layout record retains the conservative `0x98000` window. If either image is too large
 for that fallback, the build fails with the required minimum instead of emitting a doomed patch. Use
 `--inplace-memory` only as an explicit compatibility override after verifying the installed bootloader and

@@ -75,23 +75,41 @@ pub fn build_with_staging(o: &BuildOpts, spill: u32, rak_qspi_kib: Option<u32>) 
     build_with_staging_limits(o, spill, 0, rak_qspi_kib)
 }
 
-// The GP24 loader lends [0xE000, 0x26000). The app keeps its
-// existing address, so mOTALay1 alone cannot prove that S140 is absent.
-const PREAPP_SPILL: u32 = NRF52_APP_BASE_S140_V6 - 0xE000;
-const GP24_APP_LIMIT: usize = (0xD4000 - NRF52_APP_BASE_S140_V6) as usize;
+// The app address and mOTALay1 alone cannot identify the resident profile.
+// Only a live estimate can make either profile's pages available for staging.
+const GP24_SPILL: u32 = NRF52_APP_BASE_S140_V6 - 0xE000;
+const GP37_SPILL: u32 = NRF52_APP_BASE_S140_V6 - 0x1000;
+const GP_APP_LIMIT: usize = (0xD4000 - NRF52_APP_BASE_S140_V6) as usize;
 
-fn gp24_image(image: &[u8]) -> Result<bool> {
+struct GpProfile {
+    hw: &'static str,
+    marker: &'static [u8; 8],
+    spill: u32,
+}
+
+fn gp_profile(target: u32) -> Option<GpProfile> {
+    let (hw, marker, spill) = match target {
+        0x5A34_0100 => ("RAK_3401", b"MCRFSD24", GP24_SPILL),
+        0x5A00_9600 => ("Heltec_t096", b"MCRFSD24", GP24_SPILL),
+        0x5A34_0110 => ("RAK_3401", b"MCRFSD37", GP37_SPILL),
+        0x5A00_9610 => ("Heltec_t096", b"MCRFSD37", GP37_SPILL),
+        _ => return None,
+    };
+    Some(GpProfile { hw, marker, spill })
+}
+
+fn gp_image(image: &[u8], profile: &GpProfile) -> Result<bool> {
     let layout = Nrf52Layout {
         app_base: NRF52_APP_BASE_S140_V6,
         linked_app_end: NRF52_APP_END,
         stage_ceiling: NRF52_APP_END,
         flags: NRF52_LAYOUT_FLAG_HYBRID_RAM,
     };
-    if image.len() > GP24_APP_LIMIT || parse_nrf52_layout(image)? != Some(layout) {
+    if image.len() > GP_APP_LIMIT || parse_nrf52_layout(image)? != Some(layout) {
         return Ok(false);
     }
     let body = &image[..image.len() - ENDF_LEN - NRF52_LAYOUT_LEN];
-    Ok(body.windows(8).any(|window| window == b"MCRFSD24"))
+    Ok(body.windows(8).any(|window| window == profile.marker))
 }
 
 /// Only opt in with a matching receiver's live spill and preapp estimates.
@@ -105,15 +123,18 @@ pub fn build_with_staging_limits(
     let from_fw = parse_ident(&o.fw);
     if preapp_spill != 0 {
         ensure!(
-            preapp_spill == PREAPP_SPILL
+            matches!(preapp_spill, GP24_SPILL | GP37_SPILL)
                 && (2 * NRF52_INPLACE_SEGMENT..=8 * NRF52_INPLACE_SEGMENT).contains(&spill)
                 && spill % NRF52_INPLACE_SEGMENT == 0,
-            "preapp spill requires exactly {PREAPP_SPILL} bytes and 2-8 settings spill pages"
+            "preapp spill requires exactly {GP24_SPILL} or {GP37_SPILL} bytes and 2-8 settings spill pages"
         );
     }
     if preapp_spill != 0
-        || matches!(from_fw.target_id, 0x5A34_0100 | 0x5A00_9600)
-        || matches!(o.target_id, Some(0x5A34_0100 | 0x5A00_9600))
+        || gp_profile(from_fw.target_id).is_some()
+        || o.target_id.and_then(gp_profile).is_some()
+        || o.base
+            .as_deref()
+            .is_some_and(|b| gp_profile(parse_ident(b).target_id).is_some())
     {
         ensure!(
             matches!(o.patch_type, PatchType::InPlace)
@@ -123,7 +144,7 @@ pub fn build_with_staging_limits(
                 && o.hw_id.is_none()
                 && o.fw_version.is_none()
                 && o.target_id.is_none(),
-            "GP24 requires a signed internal in-place delta without force or identity overrides"
+            "GP24/GP37 requires a signed internal in-place delta without force or identity overrides"
         );
         let base = o
             .base
@@ -131,14 +152,15 @@ pub fn build_with_staging_limits(
             .context("preapp spill requires a base image")?;
         let from = parse_ident(base);
         let to = &from_fw;
+        let profile = gp_profile(to.target_id).context("expected a GP24 or GP37 target")?;
         ensure!(
-            matches!((from.target_id, from.hw_id.as_str()),
-                     (0x5A34_0100, "RAK_3401") | (0x5A00_9600, "Heltec_t096"))
+            (preapp_spill == 0 || preapp_spill == profile.spill)
+                && from.hw_id == profile.hw
                 && from.target_id == to.target_id
                 && from.hw_id == to.hw_id
-                && gp24_image(base)?
-                && gp24_image(&o.fw)?,
-            "preapp spill requires matching RAK3401 or T096 GP24 internal hybrid images at 0x26000, up to 696 KiB each including EndF"
+                && gp_image(base, &profile)?
+                && gp_image(&o.fw, &profile)?,
+            "preapp spill requires matching RAK3401 or T096 GP24/GP37 internal hybrid images at 0x26000, up to 696 KiB each including EndF"
         );
     }
     if let Some(kib) = rak_qspi_kib {
@@ -682,18 +704,18 @@ mod tests {
         assert!(validate_staging_fit(plan, 18 * 4096, 0, 0).is_err());
         assert!(validate_staging_fit(plan, 22 * 4096, 20480, 0).is_ok());
         assert!(validate_staging_fit(plan, 22 * 4096 + 1, 20480, 0).is_err());
-        // GP24 adds 24 pages to a fixed internal hybrid layout.
+        // Both pre-application profiles keep the same internal hybrid layout.
         let plan = InplacePlan {
             base_layout: Some(Nrf52Layout {
                 flags: NRF52_LAYOUT_FLAG_HYBRID_RAM,
                 ..layout
             }),
-            memory: GP24_APP_LIMIT as u32 + 2 * NRF52_INPLACE_SEGMENT,
+            memory: GP_APP_LIMIT as u32 + 2 * NRF52_INPLACE_SEGMENT,
             ..plan
         };
         // 23 flash pages above the apply workspace + 16 RAM + 5 spill + 24 GP24.
-        assert_eq!(PREAPP_SPILL, 98304);
-        for (preapp, kib) in [(0, 176u32), (PREAPP_SPILL, 272)] {
+        assert_eq!(GP24_SPILL, 98304);
+        for (preapp, kib) in [(0, 176u32), (GP24_SPILL, 272)] {
             let capacity = kib * 1024;
             assert_eq!(
                 validate_staging_fit(plan, capacity as usize, 20480, preapp).unwrap(),
@@ -702,12 +724,21 @@ mod tests {
             let err = validate_staging_fit(plan, capacity as usize + 1, 20480, preapp).unwrap_err();
             assert!(err.to_string().contains(&format!("capacity={capacity}B")));
         }
-        assert!(validate_staging_fit(plan, 68 * 4096 + 1, 20480, PREAPP_SPILL).is_err());
+        assert_eq!(GP37_SPILL, 151552);
+        for (preapp, kib) in [(0, 180u32), (GP37_SPILL, 328)] {
+            let capacity = kib * 1024;
+            assert_eq!(
+                validate_staging_fit(plan, capacity as usize, 24576, preapp).unwrap(),
+                Some(capacity)
+            );
+            assert!(validate_staging_fit(plan, capacity as usize + 1, 24576, preapp).is_err());
+        }
+        assert!(validate_staging_fit(plan, 68 * 4096 + 1, 20480, GP24_SPILL).is_err());
         let no_header = InplacePlan {
             memory: span,
             ..plan
         };
-        assert!(validate_staging_fit(no_header, 4096, 20480, PREAPP_SPILL).is_err());
+        assert!(validate_staging_fit(no_header, 4096, 20480, GP24_SPILL).is_err());
         for invalid in [1, 4095, 32769, 36864] {
             assert!(validate_staging_fit(plan, 18 * 4096, invalid, 0).is_err());
         }

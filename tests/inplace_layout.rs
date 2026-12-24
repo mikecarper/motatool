@@ -121,9 +121,14 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
         sign_seed: Some(seed),
         ..opts(fw, base)
     };
-    let matched = |opts: &BuildOpts| build_with_staging_limits(opts, 8192, 98304, None);
-    for (hw, target_id) in [("Heltec_t096", 0x5A00_9600), ("RAK_3401", 0x5A34_0100)] {
-        let make = |l| image(hw, target_id, l, b"MCRFSD24", 2048);
+    for (hw, target_id, marker, spill) in [
+        ("Heltec_t096", 0x5A00_9600, b"MCRFSD24", 98304),
+        ("RAK_3401", 0x5A34_0100, b"MCRFSD24", 98304),
+        ("Heltec_t096", 0x5A00_9610, b"MCRFSD37", 151552),
+        ("RAK_3401", 0x5A34_0110, b"MCRFSD37", 151552),
+    ] {
+        let matched = |opts: &BuildOpts| build_with_staging_limits(opts, 8192, spill, None);
+        let make = |l| image(hw, target_id, l, marker, 2048);
         let mut o = signed(make(layout), make(layout));
         let built = matched(&o).unwrap();
         assert!(built.manifest.is_signed());
@@ -131,25 +136,28 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
         assert_eq!(built.bytes, ordinary.bytes);
         assert_eq!(
             built.staging_capacity.unwrap() - ordinary.staging_capacity.unwrap(),
-            8192 + 98304
+            8192 + spill
         );
         assert!(build(&opts(make(layout), make(layout))).is_err());
         assert!(motatool::verify(&built.bytes).is_empty());
-        assert!(build_with_staging_limits(&o, 32768, 98304, None).is_ok());
+        assert!(build_with_staging_limits(&o, 32768, spill, None).is_ok());
         for (settings, preapp) in [
-            (0, 98304),
-            (4096, 98304),
-            (8193, 98304),
-            (36864, 98304),
+            (0, spill),
+            (4096, spill),
+            (8193, spill),
+            (36864, spill),
             (8192, 45056),
             (8192, 65536),
             (8192, 94208),
             (8192, 98303),
             (8192, 98305),
+            (8192, 151551),
+            (8192, 151553),
+            (8192, if spill == 98304 { 151552 } else { 98304 }),
         ] {
             assert!(build_with_staging_limits(&o, settings, preapp, None).is_err());
         }
-        assert!(build_with_staging_limits(&o, 8192, 98304, Some(2048)).is_err());
+        assert!(build_with_staging_limits(&o, 8192, spill, Some(2048)).is_err());
         assert!(matched(&opts(make(layout), make(layout))).is_err());
         o.force = true;
         assert!(matched(&o).is_err());
@@ -175,9 +183,20 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
                 ..layout
             }),
             image(hw, target_id, layout, b"MCRFSD23", 2048),
-            image(hw, target_id, layout, b"MCRFSD24", 712705),
-            image(hw, 0x9841_1AC6, layout, b"MCRFSD24", 2048),
-            image("RAK4631", target_id, layout, b"MCRFSD24", 2048),
+            image(
+                hw,
+                target_id,
+                layout,
+                if spill == 98304 {
+                    b"MCRFSD37"
+                } else {
+                    b"MCRFSD24"
+                },
+                2048,
+            ),
+            image(hw, target_id, layout, marker, 712705),
+            image(hw, 0x9841_1AC6, layout, marker, 2048),
+            image("RAK4631", target_id, layout, marker, 2048),
             ensure_endf(&[1; 32], &ident()).0,
         ] {
             assert!(matched(&signed(bad.clone(), make(layout))).is_err());
