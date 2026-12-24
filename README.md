@@ -284,12 +284,14 @@ using the minimum rewrite workspace accepts this estimate. It does not
 change the patch format. The receiving firmware checks allocation again
 before borrowing any pages. OTAFIX 2.4.18 cannot use this extension.
 
-Experimental RAK3401 and Heltec T096 builds can report an additional
-`preapp=65536` after `spill=`. Only for that exact receiver, pass both
-values, e.g. `--settings-spill 20480 --preapp-spill 65536`. This adds
-sixteen staging pages below the application. Both images must have matching
-identities and internal hybrid layouts at 0x26000. The same address is used
-on stock S140 devices, so never infer this capacity from the address alone.
+Experimental GP24 receivers can report `spill=20480 preapp=98304` in
+`ota ram`. For that reply, pass `--settings-spill 20480 --preapp-spill 98304`
+and sign the in-place delta with `--sign`. Use the actual live values.
+The extra 24 pages at `[0xE000, 0x26000)` are available only after replacing S140.
+Both images must contain `MCRFSD24` and match the same GP24 board and target,
+either `RAK_3401` (`0x5A340100`) or `Heltec_t096` (`0x5A009600`).
+Each must use the internal hybrid layout at `0x26000` and fit within
+696 KiB including EndF, leaving 100 KiB above the app.
 
 Firmware predating the layout record retains the conservative `0x98000` window. If either image is too large
 for that fallback, the build fails with the required minimum instead of emitting a doomed patch. Use

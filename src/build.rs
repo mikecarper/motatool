@@ -73,9 +73,24 @@ pub fn build_with_staging(o: &BuildOpts, spill: u32, rak_qspi_kib: Option<u32>) 
     build_with_staging_limits(o, spill, 0, rak_qspi_kib)
 }
 
-// The experimental loader owns [0x16000, 0x26000). The app keeps its
+// The GP24 loader lends [0xE000, 0x26000). The app keeps its
 // existing address, so mOTALay1 alone cannot prove that S140 is absent.
-const PREAPP_SPILL: u32 = NRF52_APP_BASE_S140_V6 - 0x16000;
+const PREAPP_SPILL: u32 = NRF52_APP_BASE_S140_V6 - 0xE000;
+const GP24_APP_LIMIT: usize = (0xD4000 - NRF52_APP_BASE_S140_V6) as usize;
+
+fn gp24_image(image: &[u8]) -> Result<bool> {
+    let layout = Nrf52Layout {
+        app_base: NRF52_APP_BASE_S140_V6,
+        linked_app_end: NRF52_APP_END,
+        stage_ceiling: NRF52_APP_END,
+        flags: NRF52_LAYOUT_FLAG_HYBRID_RAM,
+    };
+    if image.len() > GP24_APP_LIMIT || parse_nrf52_layout(image)? != Some(layout) {
+        return Ok(false);
+    }
+    let body = &image[..image.len() - ENDF_LEN - NRF52_LAYOUT_LEN];
+    Ok(body.windows(8).any(|window| window == b"MCRFSD24"))
+}
 
 /// Only opt in with a matching receiver's live spill and preapp estimates.
 /// Neither estimate alters the application workspace or the on-air format.
@@ -95,10 +110,12 @@ pub fn build_with_staging_limits(
         ensure!(
             matches!(o.patch_type, PatchType::InPlace)
                 && rak_qspi_kib.is_none()
+                && o.sign_seed.is_some()
                 && !o.force
                 && o.hw_id.is_none()
+                && o.fw_version.is_none()
                 && o.target_id.is_none(),
-            "preapp spill requires an internal in-place delta without force or identity overrides"
+            "preapp spill requires a signed internal in-place delta without force or identity overrides"
         );
         let base = o
             .base
@@ -106,16 +123,14 @@ pub fn build_with_staging_limits(
             .context("preapp spill requires a base image")?;
         let from = parse_ident(base);
         let to = parse_ident(&o.fw);
-        let eligible =
-            |layout: Nrf52Layout| layout.app_base == NRF52_APP_BASE_S140_V6 && layout.hybrid_ram();
         ensure!(
-            matches!(from.hw_id.as_str(), "RAK_3401" | "Heltec_t096")
-                && from.target_id != 0
+            matches!((from.target_id, from.hw_id.as_str()),
+                     (0x5A34_0100, "RAK_3401") | (0x5A00_9600, "Heltec_t096"))
                 && from.target_id == to.target_id
                 && from.hw_id == to.hw_id
-                && parse_nrf52_layout(base)?.is_some_and(eligible)
-                && parse_nrf52_layout(&o.fw)?.is_some_and(eligible),
-            "preapp spill requires matching RAK3401 or T096 internal hybrid images at 0x26000"
+                && gp24_image(base)?
+                && gp24_image(&o.fw)?,
+            "preapp spill requires matching RAK3401 or T096 GP24 internal hybrid images at 0x26000, up to 696 KiB each including EndF"
         );
     }
     if let Some(kib) = rak_qspi_kib {
@@ -653,10 +668,19 @@ mod tests {
         assert!(validate_staging_fit(plan, 18 * 4096, 0, 0).is_err());
         assert!(validate_staging_fit(plan, 22 * 4096, 20480, 0).is_ok());
         assert!(validate_staging_fit(plan, 22 * 4096 + 1, 20480, 0).is_err());
-        // The matched loader adds exactly sixteen pages without displacing
-        // the first internal flash page or expanding the apply window.
-        assert!(validate_staging_fit(plan, 38 * 4096, 20480, PREAPP_SPILL).is_ok());
-        assert!(validate_staging_fit(plan, 38 * 4096 + 1, 20480, PREAPP_SPILL).is_err());
+        // GP24 adds 24 pages to a fixed internal hybrid layout.
+        let plan = InplacePlan {
+            base_layout: Some(Nrf52Layout {
+                flags: NRF52_LAYOUT_FLAG_HYBRID_RAM,
+                ..layout
+            }),
+            memory: GP24_APP_LIMIT as u32 + 2 * NRF52_INPLACE_SEGMENT,
+            ..plan
+        };
+        // 23 flash pages above the apply workspace + 16 RAM + 5 spill + 24 GP24.
+        assert_eq!(PREAPP_SPILL, 98304);
+        assert!(validate_staging_fit(plan, 68 * 4096, 20480, PREAPP_SPILL).is_ok());
+        assert!(validate_staging_fit(plan, 68 * 4096 + 1, 20480, PREAPP_SPILL).is_err());
         let no_header = InplacePlan {
             memory: span,
             ..plan

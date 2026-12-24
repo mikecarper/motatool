@@ -102,47 +102,85 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
         stage_ceiling: NRF52_APP_END,
         flags: NRF52_LAYOUT_FLAG_HYBRID_RAM,
     };
-    let make = |l| image_with_layout(2048, l, 3);
-    let mut o = opts(make(layout), make(layout));
-    let matched = |opts: &BuildOpts| build_with_staging_limits(opts, 8192, 65536, None);
-    assert_eq!(matched(&o).unwrap().bytes, build(&o).unwrap().bytes);
-    for (settings, preapp) in [
-        (0, 65536),
-        (4096, 65536),
-        (36864, 65536),
-        (8192, 45056),
-        (8192, 65535),
-        (8192, 65537),
-    ] {
-        assert!(build_with_staging_limits(&o, settings, preapp, None).is_err());
+    let image = |hw: &str, target_id, l, marker: &[u8], len: usize| {
+        let mut body = vec![3; len - 80];
+        body[..marker.len()].copy_from_slice(marker);
+        body.extend_from_slice(&build_nrf52_layout(l).unwrap());
+        ensure_endf(
+            &body,
+            &FwIdent {
+                target_id,
+                hw_id: hw.into(),
+                ..ident()
+            },
+        )
+        .0
+    };
+    let seed = motatool::crypto::ed25519_keygen().0;
+    let signed = |fw, base| BuildOpts {
+        sign_seed: Some(seed),
+        ..opts(fw, base)
+    };
+    let matched = |opts: &BuildOpts| build_with_staging_limits(opts, 8192, 98304, None);
+    for (hw, target_id) in [("Heltec_t096", 0x5A00_9600), ("RAK_3401", 0x5A34_0100)] {
+        let make = |l| image(hw, target_id, l, b"MCRFSD24", 2048);
+        let mut o = signed(make(layout), make(layout));
+        let built = matched(&o).unwrap();
+        assert!(built.manifest.is_signed());
+        assert_eq!(built.bytes, build(&o).unwrap().bytes);
+        assert!(motatool::verify(&built.bytes).is_empty());
+        assert!(build_with_staging_limits(&o, 32768, 98304, None).is_ok());
+        for (settings, preapp) in [
+            (0, 98304),
+            (4096, 98304),
+            (8193, 98304),
+            (36864, 98304),
+            (8192, 45056),
+            (8192, 65536),
+            (8192, 94208),
+            (8192, 98303),
+            (8192, 98305),
+        ] {
+            assert!(build_with_staging_limits(&o, settings, preapp, None).is_err());
+        }
+        assert!(build_with_staging_limits(&o, 8192, 98304, Some(2048)).is_err());
+        assert!(matched(&opts(make(layout), make(layout))).is_err());
+        o.force = true;
+        assert!(matched(&o).is_err());
+        o.force = false;
+        o.inplace_memory = Some(0x9000);
+        assert!(matched(&o).is_err());
+        o.inplace_memory = None;
+        o.patch_type = PatchType::Sequential;
+        assert!(matched(&o).is_err());
+        o.patch_type = PatchType::InPlace;
+        for bad in [
+            make(Nrf52Layout {
+                app_base: NRF52_APP_BASE_S140_V7,
+                ..layout
+            }),
+            make(Nrf52Layout { flags: 0, ..layout }),
+            make(Nrf52Layout {
+                flags: NRF52_LAYOUT_FLAG_QSPI,
+                ..layout
+            }),
+            make(Nrf52Layout {
+                flags: 0x30,
+                ..layout
+            }),
+            image(hw, target_id, layout, b"MCRFSD23", 2048),
+            image(hw, target_id, layout, b"MCRFSD24", 712705),
+            image(hw, 0x9841_1AC6, layout, b"MCRFSD24", 2048),
+            image("RAK4631", target_id, layout, b"MCRFSD24", 2048),
+            ensure_endf(&[1; 32], &ident()).0,
+        ] {
+            assert!(matched(&signed(bad.clone(), make(layout))).is_err());
+            assert!(matched(&signed(make(layout), bad.clone())).is_err());
+            assert!(matched(&signed(bad.clone(), bad)).is_err());
+        }
+        o.base = None;
+        assert!(matched(&o).is_err());
     }
-    assert!(build_with_staging_limits(&o, 8192, 65536, Some(2048)).is_err());
-    o.force = true;
-    assert!(matched(&o).is_err());
-    o.force = false;
-    o.inplace_memory = Some(0x9000);
-    assert!(matched(&o).is_err());
-    o.inplace_memory = None;
-    o.patch_type = PatchType::Sequential;
-    assert!(matched(&o).is_err());
-    o.patch_type = PatchType::InPlace;
-    for bad in [
-        make(Nrf52Layout {
-            app_base: NRF52_APP_BASE_S140_V7,
-            ..layout
-        }),
-        make(Nrf52Layout { flags: 0, ..layout }),
-        make(Nrf52Layout {
-            flags: NRF52_LAYOUT_FLAG_QSPI,
-            ..layout
-        }),
-        ensure_endf(&[1; 32], &ident()).0,
-    ] {
-        assert!(matched(&opts(bad.clone(), make(layout))).is_err());
-        assert!(matched(&opts(make(layout), bad)).is_err());
-    }
-    o.base = None;
-    assert!(matched(&o).is_err());
 }
 
 #[test]

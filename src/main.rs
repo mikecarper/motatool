@@ -223,9 +223,9 @@ struct BuildArgs {
     /// Estimated extra staging bytes from the receiver's live "ota ram" reply.
     #[arg(long, default_value_t = 0)]
     settings_spill: u32,
-    /// Extra 65536 bytes only on RAK3401 or T096 reporting preapp=65536 in "ota ram".
+    /// Signed GP24 RAK3401 or T096 delta only, reporting preapp=98304 in "ota ram".
     #[arg(long, requires = "settings_spill", conflicts_with = "rak_qspi_kib",
-          value_parser = clap::value_parser!(u32).range(1..))]
+          value_parser = clap::value_parser!(u32).range(98304..=98304))]
     preapp_spill: Option<u32>,
     /// Unified RAK in-place delta only: available QSPI KiB from the receiver's
     /// "ota self" reply. Use only with confirmed QSPI apply support.
