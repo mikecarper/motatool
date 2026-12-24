@@ -73,9 +73,9 @@ pub fn build_with_staging(o: &BuildOpts, spill: u32, rak_qspi_kib: Option<u32>) 
     build_with_staging_limits(o, spill, 0, rak_qspi_kib)
 }
 
-// The experimental loader owns [0x1B000, 0x26000). The app keeps its
+// The experimental loader owns [0x16000, 0x26000). The app keeps its
 // existing address, so mOTALay1 alone cannot prove that S140 is absent.
-const PREAPP_SPILL: u32 = NRF52_APP_BASE_S140_V6 - 0x1B000;
+const PREAPP_SPILL: u32 = NRF52_APP_BASE_S140_V6 - 0x16000;
 
 /// Only opt in with a matching receiver's live spill and preapp estimates.
 /// Neither estimate alters the application workspace or the on-air format.
@@ -653,10 +653,10 @@ mod tests {
         assert!(validate_staging_fit(plan, 18 * 4096, 0, 0).is_err());
         assert!(validate_staging_fit(plan, 22 * 4096, 20480, 0).is_ok());
         assert!(validate_staging_fit(plan, 22 * 4096 + 1, 20480, 0).is_err());
-        // The matched loader adds exactly eleven pages without displacing
+        // The matched loader adds exactly sixteen pages without displacing
         // the first internal flash page or expanding the apply window.
-        assert!(validate_staging_fit(plan, 33 * 4096, 20480, PREAPP_SPILL).is_ok());
-        assert!(validate_staging_fit(plan, 33 * 4096 + 1, 20480, PREAPP_SPILL).is_err());
+        assert!(validate_staging_fit(plan, 38 * 4096, 20480, PREAPP_SPILL).is_ok());
+        assert!(validate_staging_fit(plan, 38 * 4096 + 1, 20480, PREAPP_SPILL).is_err());
         let no_header = InplacePlan {
             memory: span,
             ..plan

@@ -104,18 +104,19 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
     };
     let make = |l| image_with_layout(2048, l, 3);
     let mut o = opts(make(layout), make(layout));
-    let matched = |opts: &BuildOpts| build_with_staging_limits(opts, 8192, 45056, None);
+    let matched = |opts: &BuildOpts| build_with_staging_limits(opts, 8192, 65536, None);
     assert_eq!(matched(&o).unwrap().bytes, build(&o).unwrap().bytes);
     for (settings, preapp) in [
-        (0, 45056),
-        (4096, 45056),
-        (36864, 45056),
-        (8192, 40960),
-        (8192, 45057),
+        (0, 65536),
+        (4096, 65536),
+        (36864, 65536),
+        (8192, 45056),
+        (8192, 65535),
+        (8192, 65537),
     ] {
         assert!(build_with_staging_limits(&o, settings, preapp, None).is_err());
     }
-    assert!(build_with_staging_limits(&o, 8192, 45056, Some(2048)).is_err());
+    assert!(build_with_staging_limits(&o, 8192, 65536, Some(2048)).is_err());
     o.force = true;
     assert!(matched(&o).is_err());
     o.force = false;
