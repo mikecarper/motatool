@@ -92,6 +92,59 @@ fn layout_auto_sizing_rejects_cross_softdevice_app_addresses() {
 }
 
 #[test]
+fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
+    use motatool::build::build_with_staging_limits;
+    use motatool::format::{NRF52_LAYOUT_FLAG_HYBRID_RAM, NRF52_LAYOUT_FLAG_QSPI};
+
+    let layout = Nrf52Layout {
+        app_base: NRF52_APP_BASE_S140_V6,
+        linked_app_end: NRF52_APP_END,
+        stage_ceiling: NRF52_APP_END,
+        flags: NRF52_LAYOUT_FLAG_HYBRID_RAM,
+    };
+    let make = |l| image_with_layout(2048, l, 3);
+    let mut o = opts(make(layout), make(layout));
+    let matched = |opts: &BuildOpts| build_with_staging_limits(opts, 8192, 45056, None);
+    assert_eq!(matched(&o).unwrap().bytes, build(&o).unwrap().bytes);
+    for (settings, preapp) in [
+        (0, 45056),
+        (4096, 45056),
+        (36864, 45056),
+        (8192, 40960),
+        (8192, 45057),
+    ] {
+        assert!(build_with_staging_limits(&o, settings, preapp, None).is_err());
+    }
+    assert!(build_with_staging_limits(&o, 8192, 45056, Some(2048)).is_err());
+    o.force = true;
+    assert!(matched(&o).is_err());
+    o.force = false;
+    o.inplace_memory = Some(0x9000);
+    assert!(matched(&o).is_err());
+    o.inplace_memory = None;
+    o.patch_type = PatchType::Sequential;
+    assert!(matched(&o).is_err());
+    o.patch_type = PatchType::InPlace;
+    for bad in [
+        make(Nrf52Layout {
+            app_base: NRF52_APP_BASE_S140_V7,
+            ..layout
+        }),
+        make(Nrf52Layout { flags: 0, ..layout }),
+        make(Nrf52Layout {
+            flags: NRF52_LAYOUT_FLAG_QSPI,
+            ..layout
+        }),
+        ensure_endf(&[1; 32], &ident()).0,
+    ] {
+        assert!(matched(&opts(bad.clone(), make(layout))).is_err());
+        assert!(matched(&opts(make(layout), bad)).is_err());
+    }
+    o.base = None;
+    assert!(matched(&o).is_err());
+}
+
+#[test]
 fn unified_rak_uses_only_confirmed_qspi_for_container() {
     use motatool::build::build_with_staging;
     use motatool::endf::target_id_for_env;

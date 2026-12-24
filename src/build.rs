@@ -70,6 +70,54 @@ pub fn build_with_settings_spill(o: &BuildOpts, spill: u32) -> Result<Built> {
 /// receiver selected external flash. Only the container changes location.
 /// Application and patch workspace bounds still come from plan_inplace.
 pub fn build_with_staging(o: &BuildOpts, spill: u32, rak_qspi_kib: Option<u32>) -> Result<Built> {
+    build_with_staging_limits(o, spill, 0, rak_qspi_kib)
+}
+
+// The experimental loader owns [0x1B000, 0x26000). The app keeps its
+// existing address, so mOTALay1 alone cannot prove that S140 is absent.
+const PREAPP_SPILL: u32 = NRF52_APP_BASE_S140_V6 - 0x1B000;
+
+/// Only opt in with a matching receiver's live spill and preapp estimates.
+/// Neither estimate alters the application workspace or the on-air format.
+pub fn build_with_staging_limits(
+    o: &BuildOpts,
+    spill: u32,
+    preapp_spill: u32,
+    rak_qspi_kib: Option<u32>,
+) -> Result<Built> {
+    if preapp_spill != 0 {
+        ensure!(
+            preapp_spill == PREAPP_SPILL
+                && (2 * NRF52_INPLACE_SEGMENT..=8 * NRF52_INPLACE_SEGMENT).contains(&spill)
+                && spill % NRF52_INPLACE_SEGMENT == 0,
+            "preapp spill requires exactly {PREAPP_SPILL} bytes and 2-8 settings spill pages"
+        );
+        ensure!(
+            matches!(o.patch_type, PatchType::InPlace)
+                && rak_qspi_kib.is_none()
+                && !o.force
+                && o.hw_id.is_none()
+                && o.target_id.is_none(),
+            "preapp spill requires an internal in-place delta without force or identity overrides"
+        );
+        let base = o
+            .base
+            .as_deref()
+            .context("preapp spill requires a base image")?;
+        let from = parse_ident(base);
+        let to = parse_ident(&o.fw);
+        let eligible =
+            |layout: Nrf52Layout| layout.app_base == NRF52_APP_BASE_S140_V6 && layout.hybrid_ram();
+        ensure!(
+            matches!(from.hw_id.as_str(), "RAK_3401" | "Heltec_t096")
+                && from.target_id != 0
+                && from.target_id == to.target_id
+                && from.hw_id == to.hw_id
+                && parse_nrf52_layout(base)?.is_some_and(eligible)
+                && parse_nrf52_layout(&o.fw)?.is_some_and(eligible),
+            "preapp spill requires matching RAK3401 or T096 internal hybrid images at 0x26000"
+        );
+    }
     if let Some(kib) = rak_qspi_kib {
         ensure!(
             matches!(o.patch_type, PatchType::InPlace)
@@ -190,7 +238,7 @@ pub fn build_with_staging(o: &BuildOpts, spill: u32, rak_qspi_kib: Option<u32>) 
             "container and rollback image require {required} pages, exceeding {kib} KiB of RAK QSPI staging"
         );
     } else if let Some(plan) = inplace {
-        validate_staging_fit(plan, total, spill)?;
+        validate_staging_fit(plan, total, spill, preapp_spill)?;
     } else {
         ensure!(spill == 0, "settings spill requires an in-place delta");
     }
@@ -395,7 +443,12 @@ fn plan_inplace(o: &BuildOpts, base_image: &[u8], target_image: &[u8]) -> Result
     })
 }
 
-fn validate_staging_fit(plan: InplacePlan, total: usize, spill: u32) -> Result<()> {
+fn validate_staging_fit(
+    plan: InplacePlan,
+    total: usize,
+    spill: u32,
+    preapp_spill: u32,
+) -> Result<()> {
     if spill != 0 {
         let layout = plan.base_layout.context("missing settings spill layout")?;
         ensure!(
@@ -431,7 +484,8 @@ fn validate_staging_fit(plan: InplacePlan, total: usize, spill: u32) -> Result<(
         // and APRV. Only count space beyond retained RAM when the receiver
         // reports a validated spill estimate. It checks availability again
         // before staging the tail.
-        let tail_capacity = u64::from(NRF52_HYBRID_RAM_SIZE) + u64::from(spill);
+        let tail_capacity =
+            u64::from(NRF52_HYBRID_RAM_SIZE) + u64::from(spill) + u64::from(preapp_spill);
         page_round_up(total.saturating_sub(tail_capacity))?.max(page)
     } else {
         page_round_up(total)?
@@ -508,8 +562,10 @@ mod tests {
             base_layout: Some(layout),
             legacy_auto: false,
         };
-        assert!(validate_staging_fit(plan, 4096, 0).is_ok());
-        let err = validate_staging_fit(plan, 4097, 0).unwrap_err().to_string();
+        assert!(validate_staging_fit(plan, 4096, 0, 0).is_ok());
+        let err = validate_staging_fit(plan, 4097, 0, 0)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("page-rounded"), "unexpected error: {err}");
     }
 
@@ -527,7 +583,7 @@ mod tests {
             base_layout: Some(layout),
             legacy_auto: false,
         };
-        assert!(validate_staging_fit(plan, 1_000_000, 0).is_ok());
+        assert!(validate_staging_fit(plan, 1_000_000, 0, 0).is_ok());
     }
 
     #[test]
@@ -547,10 +603,10 @@ mod tests {
         };
 
         // An overflow just beyond one page needs a two-page flash prefix.
-        assert!(validate_staging_fit(plan, NRF52_HYBRID_RAM_SIZE as usize + 0x1001, 0).is_ok());
+        assert!(validate_staging_fit(plan, NRF52_HYBRID_RAM_SIZE as usize + 0x1001, 0, 0).is_ok());
         // One byte beyond that two-page band charges a third page and no
         // longer fits beside the selected detools workspace.
-        let err = validate_staging_fit(plan, NRF52_HYBRID_RAM_SIZE as usize + 0x2001, 0)
+        let err = validate_staging_fit(plan, NRF52_HYBRID_RAM_SIZE as usize + 0x2001, 0, 0)
             .unwrap_err()
             .to_string();
         assert!(err.contains("page-rounded"), "unexpected error: {err}");
@@ -570,7 +626,7 @@ mod tests {
             base_layout: Some(layout),
             legacy_auto: false,
         };
-        assert!(validate_staging_fit(plan, 0x1000, 0).is_ok());
+        assert!(validate_staging_fit(plan, 0x1000, 0, 0).is_ok());
     }
 
     #[test]
@@ -588,22 +644,31 @@ mod tests {
             base_layout: Some(layout),
             legacy_auto: false,
         };
-        assert!(validate_staging_fit(plan, 4096, 0).is_ok());
-        assert!(validate_staging_fit(plan, 17 * 4096, 0).is_ok());
-        let err = validate_staging_fit(plan, 17 * 4096 + 1, 0).unwrap_err();
+        assert!(validate_staging_fit(plan, 4096, 0, 0).is_ok());
+        assert!(validate_staging_fit(plan, 17 * 4096, 0, 0).is_ok());
+        let err = validate_staging_fit(plan, 17 * 4096 + 1, 0, 0).unwrap_err();
         assert!(err
             .to_string()
             .contains("exceeds authenticated hybrid flash/RAM staging"));
-        assert!(validate_staging_fit(plan, 18 * 4096, 0).is_err());
-        assert!(validate_staging_fit(plan, 22 * 4096, 20480).is_ok());
-        assert!(validate_staging_fit(plan, 22 * 4096 + 1, 20480).is_err());
+        assert!(validate_staging_fit(plan, 18 * 4096, 0, 0).is_err());
+        assert!(validate_staging_fit(plan, 22 * 4096, 20480, 0).is_ok());
+        assert!(validate_staging_fit(plan, 22 * 4096 + 1, 20480, 0).is_err());
+        // The matched loader adds exactly eleven pages without displacing
+        // the first internal flash page or expanding the apply window.
+        assert!(validate_staging_fit(plan, 33 * 4096, 20480, PREAPP_SPILL).is_ok());
+        assert!(validate_staging_fit(plan, 33 * 4096 + 1, 20480, PREAPP_SPILL).is_err());
+        let no_header = InplacePlan {
+            memory: span,
+            ..plan
+        };
+        assert!(validate_staging_fit(no_header, 4096, 20480, PREAPP_SPILL).is_err());
         for invalid in [1, 4095, 32769, 36864] {
-            assert!(validate_staging_fit(plan, 18 * 4096, invalid).is_err());
+            assert!(validate_staging_fit(plan, 18 * 4096, invalid, 0).is_err());
         }
         let oversized = InplacePlan {
             minimum_workspace: false,
             ..plan
         };
-        assert!(validate_staging_fit(oversized, 18 * 4096, 4096).is_err());
+        assert!(validate_staging_fit(oversized, 18 * 4096, 4096, 0).is_err());
     }
 }

@@ -6,7 +6,7 @@ use motatool::bootloader::{
     bootloader_version_str, validate_bootloader_image, BootloaderBoard, BootloaderBuildOpts,
     STORAGE_SD_UPDATE,
 };
-use motatool::build::build_with_staging;
+use motatool::build::build_with_staging_limits;
 use motatool::crypto::{ed25519_keygen, load_key32};
 use motatool::endf::{pack_version, target_id_for_env, version_str};
 use motatool::format::DEFAULT_BLOCK_SIZE;
@@ -223,6 +223,10 @@ struct BuildArgs {
     /// Estimated extra staging bytes from the receiver's live "ota ram" reply.
     #[arg(long, default_value_t = 0)]
     settings_spill: u32,
+    /// Extra 45056 bytes only on RAK3401 or T096 reporting preapp=45056 in "ota ram".
+    #[arg(long, requires = "settings_spill", conflicts_with = "rak_qspi_kib",
+          value_parser = clap::value_parser!(u32).range(1..))]
+    preapp_spill: Option<u32>,
     /// Unified RAK in-place delta only: available QSPI KiB from the receiver's
     /// "ota self" reply. Use only with confirmed QSPI apply support.
     #[arg(long, conflicts_with_all = ["settings_spill", "force"])]
@@ -391,7 +395,7 @@ fn cmd_build(a: BuildArgs) -> Result<()> {
     let fw_version = a.fw_version.as_deref().map(pack_version).transpose()?;
     let sign_seed = a.sign.as_deref().map(load_key32).transpose()?;
 
-    let built = build_with_staging(
+    let built = build_with_staging_limits(
         &BuildOpts {
             fw,
             base,
@@ -411,6 +415,7 @@ fn cmd_build(a: BuildArgs) -> Result<()> {
             force: a.force,
         },
         a.settings_spill,
+        a.preapp_spill.unwrap_or(0),
         a.rak_qspi_kib,
     )?;
 

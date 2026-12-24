@@ -284,6 +284,13 @@ using the minimum rewrite workspace accepts this estimate. It does not
 change the patch format. The receiving firmware checks allocation again
 before borrowing any pages. OTAFIX 2.4.18 cannot use this extension.
 
+Experimental RAK3401 and Heltec T096 builds can report an additional
+`preapp=45056` after `spill=`. Only for that exact receiver, pass both
+values, e.g. `--settings-spill 20480 --preapp-spill 45056`. This adds
+eleven staging pages below the application. Both images must have matching
+identities and internal hybrid layouts at 0x26000. The same address is used
+on stock S140 devices, so never infer this capacity from the address alone.
+
 Firmware predating the layout record retains the conservative `0x98000` window. If either image is too large
 for that fallback, the build fails with the required minimum instead of emitting a doomed patch. Use
 `--inplace-memory` only as an explicit compatibility override after verifying the installed bootloader and
