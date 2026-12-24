@@ -127,7 +127,13 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
         let mut o = signed(make(layout), make(layout));
         let built = matched(&o).unwrap();
         assert!(built.manifest.is_signed());
-        assert_eq!(built.bytes, build(&o).unwrap().bytes);
+        let ordinary = build(&o).unwrap();
+        assert_eq!(built.bytes, ordinary.bytes);
+        assert_eq!(
+            built.staging_capacity.unwrap() - ordinary.staging_capacity.unwrap(),
+            8192 + 98304
+        );
+        assert!(build(&opts(make(layout), make(layout))).is_err());
         assert!(motatool::verify(&built.bytes).is_empty());
         assert!(build_with_staging_limits(&o, 32768, 98304, None).is_ok());
         for (settings, preapp) in [

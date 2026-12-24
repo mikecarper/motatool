@@ -284,6 +284,14 @@ using the minimum rewrite workspace accepts this estimate. It does not
 change the patch format. The receiving firmware checks allocation again
 before borrowing any pages. OTAFIX 2.4.18 cannot use this extension.
 
+For internal flash, the builder reports the estimated complete container
+capacity and remaining bytes for the selected workspace and spill options.
+The optional `est:176K` suffix in `ota self` describes a same-size target.
+For example, 696 KiB images at `0x26000` leave 100 KiB above the app.
+After reserving two 4 KiB rewrite pages, adding 64 KiB of retained RAM
+and using `--settings-spill 20480`, the limit is 176 KiB. The reported
+spill already accounts for any reusable rewrite pages.
+
 Experimental GP24 receivers can report `spill=20480 preapp=98304` in
 `ota ram`. For that reply, pass `--settings-spill 20480 --preapp-spill 98304`
 and sign the in-place delta with `--sign`. Use the actual live values.
@@ -292,6 +300,8 @@ Both images must contain `MCRFSD24` and match the same GP24 board and target,
 either `RAK_3401` (`0x5A340100`) or `Heltec_t096` (`0x5A009600`).
 Each must use the internal hybrid layout at `0x26000` and fit within
 696 KiB including EndF, leaving 100 KiB above the app.
+The example limit then rises to 272 KiB. These two target IDs require
+a signed in-place delta even when the package fits without extra pages.
 
 Firmware predating the layout record retains the conservative `0x98000` window. If either image is too large
 for that fallback, the build fails with the required minimum instead of emitting a doomed patch. Use

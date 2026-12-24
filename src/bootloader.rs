@@ -926,6 +926,7 @@ pub fn build_bootloader(options: &BootloaderBuildOpts) -> Result<Built> {
         suggested_name,
         manifest,
         inplace_memory: None,
+        staging_capacity: None,
     })
 }
 

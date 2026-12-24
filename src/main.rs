@@ -474,6 +474,13 @@ fn cmd_build(a: BuildArgs) -> Result<()> {
             a.segment_size
         );
     }
+    if let Some(capacity) = built.staging_capacity {
+        println!(
+            "  estimated internal container capacity={capacity}B ({} KiB), remaining={}B",
+            capacity / 1024,
+            capacity as usize - built.bytes.len()
+        );
+    }
     Ok(())
 }
 

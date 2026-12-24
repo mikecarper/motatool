@@ -37,6 +37,8 @@ pub struct Built {
     pub manifest: Manifest,
     /// Actual detools in-place memory encoded in the payload (`None` for full/sequential packages).
     pub inplace_memory: Option<u32>,
+    /// Maximum complete container, including its metadata, for this internal workspace.
+    pub staging_capacity: Option<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -100,6 +102,7 @@ pub fn build_with_staging_limits(
     preapp_spill: u32,
     rak_qspi_kib: Option<u32>,
 ) -> Result<Built> {
+    let from_fw = parse_ident(&o.fw);
     if preapp_spill != 0 {
         ensure!(
             preapp_spill == PREAPP_SPILL
@@ -107,6 +110,11 @@ pub fn build_with_staging_limits(
                 && spill % NRF52_INPLACE_SEGMENT == 0,
             "preapp spill requires exactly {PREAPP_SPILL} bytes and 2-8 settings spill pages"
         );
+    }
+    if preapp_spill != 0
+        || matches!(from_fw.target_id, 0x5A34_0100 | 0x5A00_9600)
+        || matches!(o.target_id, Some(0x5A34_0100 | 0x5A00_9600))
+    {
         ensure!(
             matches!(o.patch_type, PatchType::InPlace)
                 && rak_qspi_kib.is_none()
@@ -115,14 +123,14 @@ pub fn build_with_staging_limits(
                 && o.hw_id.is_none()
                 && o.fw_version.is_none()
                 && o.target_id.is_none(),
-            "preapp spill requires a signed internal in-place delta without force or identity overrides"
+            "GP24 requires a signed internal in-place delta without force or identity overrides"
         );
         let base = o
             .base
             .as_deref()
             .context("preapp spill requires a base image")?;
         let from = parse_ident(base);
-        let to = parse_ident(&o.fw);
+        let to = &from_fw;
         ensure!(
             matches!((from.target_id, from.hw_id.as_str()),
                      (0x5A34_0100, "RAK_3401") | (0x5A00_9600, "Heltec_t096"))
@@ -171,7 +179,6 @@ pub fn build_with_staging_limits(
     );
 
     // Resolve identity: explicit flags win over the firmware's self-describing EndF trailer.
-    let from_fw = parse_ident(&o.fw);
     let ident = FwIdent {
         fw_version: o.fw_version.unwrap_or(from_fw.fw_version),
         target_id: o.target_id.unwrap_or(from_fw.target_id),
@@ -236,6 +243,7 @@ pub fn build_with_staging_limits(
     let leaves_bytes: Vec<u8> = leaves.into_iter().flatten().collect();
     let total = HEADER_LEN + MFL + leaves_bytes.len() + payload.len() + TRAILER_LEN;
     ensure!(total <= u32::MAX as usize, ".mota container is too large");
+    let mut staging_capacity = None;
     if let Some(kib) = rak_qspi_kib {
         let plan = inplace.context("missing RAK in-place plan")?;
         let layout = plan.base_layout.context("missing RAK base layout")?;
@@ -253,7 +261,7 @@ pub fn build_with_staging_limits(
             "container and rollback image require {required} pages, exceeding {kib} KiB of RAK QSPI staging"
         );
     } else if let Some(plan) = inplace {
-        validate_staging_fit(plan, total, spill, preapp_spill)?;
+        staging_capacity = validate_staging_fit(plan, total, spill, preapp_spill)?;
     } else {
         ensure!(spill == 0, "settings spill requires an in-place delta");
     }
@@ -272,6 +280,7 @@ pub fn build_with_staging_limits(
         suggested_name,
         manifest,
         inplace_memory: inplace.map(|p| p.memory),
+        staging_capacity,
     })
 }
 
@@ -463,7 +472,7 @@ fn validate_staging_fit(
     total: usize,
     spill: u32,
     preapp_spill: u32,
-) -> Result<()> {
+) -> Result<Option<u32>> {
     if spill != 0 {
         let layout = plan.base_layout.context("missing settings spill layout")?;
         ensure!(
@@ -477,13 +486,13 @@ fn validate_staging_fit(
         );
     }
     let span = match plan.base_layout {
-        Some(layout) if layout.external_backed() => return Ok(()),
+        Some(layout) if layout.external_backed() => return Ok(None),
         Some(layout) => layout
             .stage_ceiling
             .checked_sub(layout.app_base)
             .context("invalid nRF52 staging span")?,
         None if plan.legacy_auto => NRF52_FALLBACK_FLASH_SPAN,
-        None => return Ok(()), // an explicit legacy override has no authenticated physical ceiling
+        None => return Ok(None), // an explicit legacy override has no authenticated physical ceiling
     };
     let page = u64::from(NRF52_INPLACE_SEGMENT);
     let total = u64::try_from(total).context(".mota length does not fit u64")?;
@@ -494,14 +503,19 @@ fn validate_staging_fit(
             .context("staged container size overflow")
     };
     let hybrid = plan.base_layout.is_some_and(Nrf52Layout::hybrid_ram);
+    let flash = span.saturating_sub(plan.memory) / NRF52_INPLACE_SEGMENT * NRF52_INPLACE_SEGMENT;
+    let tail_capacity = if hybrid && flash != 0 {
+        NRF52_HYBRID_RAM_SIZE + spill + preapp_spill
+    } else {
+        0
+    };
+    let capacity = flash + tail_capacity;
     let staged = if hybrid {
         // MeshCore always keeps a page in flash for the header, manifest
         // and APRV. Only count space beyond retained RAM when the receiver
         // reports a validated spill estimate. It checks availability again
         // before staging the tail.
-        let tail_capacity =
-            u64::from(NRF52_HYBRID_RAM_SIZE) + u64::from(spill) + u64::from(preapp_spill);
-        page_round_up(total.saturating_sub(tail_capacity))?.max(page)
+        page_round_up(total.saturating_sub(u64::from(tail_capacity)))?.max(page)
     } else {
         page_round_up(total)?
     };
@@ -513,7 +527,7 @@ fn validate_staging_fit(
     if hybrid && used > u64::from(span) {
         bail!(
             "in-place: {total}-byte container exceeds authenticated hybrid flash/RAM staging \
-             (0x{:X} workspace plus {staged} bytes page-rounded, span 0x{span:X})",
+             (capacity={capacity}B, 0x{:X} workspace plus {staged} bytes page-rounded, span 0x{span:X})",
             plan.memory
         );
     }
@@ -525,7 +539,7 @@ fn validate_staging_fit(
         staged,
         span
     );
-    Ok(())
+    Ok(Some(capacity))
 }
 
 /// log2 of a power-of-two block size (2048 → 11).
@@ -679,7 +693,15 @@ mod tests {
         };
         // 23 flash pages above the apply workspace + 16 RAM + 5 spill + 24 GP24.
         assert_eq!(PREAPP_SPILL, 98304);
-        assert!(validate_staging_fit(plan, 68 * 4096, 20480, PREAPP_SPILL).is_ok());
+        for (preapp, kib) in [(0, 176u32), (PREAPP_SPILL, 272)] {
+            let capacity = kib * 1024;
+            assert_eq!(
+                validate_staging_fit(plan, capacity as usize, 20480, preapp).unwrap(),
+                Some(capacity)
+            );
+            let err = validate_staging_fit(plan, capacity as usize + 1, 20480, preapp).unwrap_err();
+            assert!(err.to_string().contains(&format!("capacity={capacity}B")));
+        }
         assert!(validate_staging_fit(plan, 68 * 4096 + 1, 20480, PREAPP_SPILL).is_err());
         let no_header = InplacePlan {
             memory: span,
