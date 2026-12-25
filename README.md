@@ -303,14 +303,35 @@ Each must use the internal hybrid layout at `0x26000` and fit within
 The example limit then rises to 272 KiB. These two target IDs require
 a signed in-place delta even when the package fits without extra pages.
 
-Experimental GP37 instead uses `MCRFSD37`, `RAK_3401` (`0x5A340110`) or
-`Heltec_t096` (`0x5A009610`). The same signature, layout and 696 KiB limit
-apply. Try the live settings estimate alone first. Only if the package
-still needs space and `ota ram` reports `spill=24576 preapp=151552`, use
-`--settings-spill 24576 --preapp-spill 151552`. With two 696 KiB images,
-the limit rises from 180 KiB to 328 KiB. Use the actual receiver values.
-The 37 pages start at `0x1000` and include S140. The receiver offers them
-only when lending was explicitly enabled or S140 is already absent.
+Experimental GP37 uses the marker `MCRFSD37` and the same signature,
+internal hybrid layout and 696 KiB limit. Both images must use the same
+hardware and GP37 application target.
+
+| Hardware ID | GP37 target |
+| --- | --- |
+| `RAK_3401` | `0x5A340110` |
+| `Heltec_t096` | `0x5A009610` |
+| `GAT562_30S_Mesh_Kit` | `0x5A056210` |
+| `Heltec_tower_v2` | `0x5A000210` |
+
+Try the live settings estimate alone first. With two 696 KiB images
+and `spill=24576`, the baseline is 180 KiB. If more space is needed,
+use `--settings-spill 24576` and set `--preapp-spill` to the sum of the
+live `preapp` and `lowram` fields. Omit this option when neither is present.
+The OTA client calculates the sum automatically.
+
+| Live `ota ram` suffix | `--preapp-spill` | Package limit |
+| --- | ---: | ---: |
+| `preapp=49152` | 49152 | 228 KiB |
+| `preapp=49152 lowram=20480` | 69632 | 248 KiB |
+| `preapp=98304` | 98304 | 276 KiB |
+| `preapp=98304 lowram=20480` | 118784 | 296 KiB |
+| `preapp=151552` | 151552 | 328 KiB |
+| `preapp=151552 lowram=20480` | 172032 | 348 KiB |
+
+The two applications must agree on the layout. Local S140 compression
+is supported on RAK3401 and T096. A full loan uses all 37 S140 pages
+starting at `0x1000` and suspends BLE recovery until S140 returns.
 The build command never enables lending or modifies the receiver.
 
 Firmware predating the layout record retains the conservative `0x98000` window. If either image is too large

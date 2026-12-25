@@ -79,26 +79,58 @@ pub fn build_with_staging(o: &BuildOpts, spill: u32, rak_qspi_kib: Option<u32>) 
 // Only a live estimate can make either profile's pages available for staging.
 const GP24_SPILL: u32 = NRF52_APP_BASE_S140_V6 - 0xE000;
 const GP37_SPILL: u32 = NRF52_APP_BASE_S140_V6 - 0x1000;
+const PACKED_SPILL: u32 = 12 * NRF52_INPLACE_SEGMENT;
+const LOW_RAM: u32 = 5 * NRF52_INPLACE_SEGMENT;
+const PACKED_RAM: u32 = PACKED_SPILL + LOW_RAM;
+const ZEPHYR_RAM: u32 = GP24_SPILL + LOW_RAM;
+const LOAN_RAM: u32 = GP37_SPILL + LOW_RAM;
 const GP_APP_LIMIT: usize = (0xD4000 - NRF52_APP_BASE_S140_V6) as usize;
 
 struct GpProfile {
     hw: &'static str,
     marker: &'static [u8; 8],
-    spill: u32,
+    max_spill: u32,
 }
 
 fn gp_profile(target: u32) -> Option<GpProfile> {
-    let (hw, marker, spill) = match target {
+    let (hw, marker, max_spill) = match target {
         0x5A34_0100 => ("RAK_3401", b"MCRFSD24", GP24_SPILL),
         0x5A00_9600 => ("Heltec_t096", b"MCRFSD24", GP24_SPILL),
         0x5A34_0110 => ("RAK_3401", b"MCRFSD37", GP37_SPILL),
         0x5A00_9610 => ("Heltec_t096", b"MCRFSD37", GP37_SPILL),
+        0x5A05_6210 => ("GAT562_30S_Mesh_Kit", b"MCRFSD37", GP37_SPILL),
+        0x5A00_0210 => ("Heltec_tower_v2", b"MCRFSD37", GP37_SPILL),
         _ => return None,
     };
-    Some(GpProfile { hw, marker, spill })
+    Some(GpProfile {
+        hw,
+        marker,
+        max_spill,
+    })
 }
 
-fn gp_image(image: &[u8], profile: &GpProfile) -> Result<bool> {
+#[derive(PartialEq)]
+enum GpStorage {
+    Standard,
+    Packed,
+    PackedRam,
+    RecoveryRam,
+}
+
+impl GpStorage {
+    fn allows(&self, spill: u32, profile: &GpProfile) -> bool {
+        match self {
+            Self::Standard => {
+                spill <= profile.max_spill && matches!(spill, 0 | GP24_SPILL | GP37_SPILL)
+            }
+            Self::Packed => matches!(spill, 0 | PACKED_SPILL),
+            Self::PackedRam => matches!(spill, 0 | PACKED_RAM),
+            Self::RecoveryRam => matches!(spill, 0 | ZEPHYR_RAM | LOAN_RAM),
+        }
+    }
+}
+
+fn gp_image(image: &[u8], profile: &GpProfile) -> Result<Option<GpStorage>> {
     let layout = Nrf52Layout {
         app_base: NRF52_APP_BASE_S140_V6,
         linked_app_end: NRF52_APP_END,
@@ -106,10 +138,24 @@ fn gp_image(image: &[u8], profile: &GpProfile) -> Result<bool> {
         flags: NRF52_LAYOUT_FLAG_HYBRID_RAM,
     };
     if image.len() > GP_APP_LIMIT || parse_nrf52_layout(image)? != Some(layout) {
-        return Ok(false);
+        return Ok(None);
     }
     let body = &image[..image.len() - ENDF_LEN - NRF52_LAYOUT_LEN];
-    Ok(body.windows(8).any(|window| window == profile.marker))
+    let has = |marker: &[u8; 8]| body.windows(8).any(|window| window == marker);
+    if !has(profile.marker) {
+        return Ok(None);
+    }
+    let packable = profile.hw == "RAK_3401" || profile.hw == "Heltec_t096";
+    Ok(
+        match (has(b"MCRFPK04"), has(b"MCRFPK05"), has(b"MCRFLR20")) {
+            (false, false, false) => Some(GpStorage::Standard),
+            _ if profile.max_spill != GP37_SPILL => None,
+            (true, false, false) if packable => Some(GpStorage::Packed),
+            (false, true, false) if packable => Some(GpStorage::PackedRam),
+            (false, false, true) => Some(GpStorage::RecoveryRam),
+            _ => None,
+        },
+    )
 }
 
 /// Only opt in with a matching receiver's live spill and preapp estimates.
@@ -123,10 +169,12 @@ pub fn build_with_staging_limits(
     let from_fw = parse_ident(&o.fw);
     if preapp_spill != 0 {
         ensure!(
-            matches!(preapp_spill, GP24_SPILL | GP37_SPILL)
-                && (2 * NRF52_INPLACE_SEGMENT..=8 * NRF52_INPLACE_SEGMENT).contains(&spill)
+            matches!(
+                preapp_spill,
+                GP24_SPILL | GP37_SPILL | PACKED_SPILL | PACKED_RAM | ZEPHYR_RAM | LOAN_RAM
+            ) && (2 * NRF52_INPLACE_SEGMENT..=8 * NRF52_INPLACE_SEGMENT).contains(&spill)
                 && spill % NRF52_INPLACE_SEGMENT == 0,
-            "preapp spill requires exactly {GP24_SPILL} or {GP37_SPILL} bytes and 2-8 settings spill pages"
+            "preapp spill requires a supported live estimate and 2-8 settings spill pages"
         );
     }
     if preapp_spill != 0
@@ -153,14 +201,14 @@ pub fn build_with_staging_limits(
         let from = parse_ident(base);
         let to = &from_fw;
         let profile = gp_profile(to.target_id).context("expected a GP24 or GP37 target")?;
+        let storage = gp_image(base, &profile)?;
         ensure!(
-            (preapp_spill == 0 || preapp_spill == profile.spill)
-                && from.hw_id == profile.hw
+            from.hw_id == profile.hw
                 && from.target_id == to.target_id
                 && from.hw_id == to.hw_id
-                && gp_image(base, &profile)?
-                && gp_image(&o.fw, &profile)?,
-            "preapp spill requires matching RAK3401 or T096 GP24/GP37 internal hybrid images at 0x26000, up to 696 KiB each including EndF"
+                && storage.as_ref().is_some_and(|s| s.allows(preapp_spill, &profile))
+                && storage == gp_image(&o.fw, &profile)?,
+            "preapp spill requires matching GP24/GP37 internal hybrid images at 0x26000, up to 696 KiB each including EndF"
         );
     }
     if let Some(kib) = rak_qspi_kib {
@@ -725,7 +773,15 @@ mod tests {
             assert!(err.to_string().contains(&format!("capacity={capacity}B")));
         }
         assert_eq!(GP37_SPILL, 151552);
-        for (preapp, kib) in [(0, 180u32), (GP37_SPILL, 328)] {
+        for (preapp, kib) in [
+            (0, 180u32),
+            (PACKED_SPILL, 228),
+            (PACKED_RAM, 248),
+            (GP24_SPILL, 276),
+            (ZEPHYR_RAM, 296),
+            (GP37_SPILL, 328),
+            (LOAN_RAM, 348),
+        ] {
             let capacity = kib * 1024;
             assert_eq!(
                 validate_staging_fit(plan, capacity as usize, 24576, preapp).unwrap(),

@@ -126,7 +126,29 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
         ("RAK_3401", 0x5A34_0100, b"MCRFSD24", 98304),
         ("Heltec_t096", 0x5A00_9610, b"MCRFSD37", 151552),
         ("RAK_3401", 0x5A34_0110, b"MCRFSD37", 151552),
+        ("GAT562_30S_Mesh_Kit", 0x5A05_6210, b"MCRFSD37", 151552),
+        ("Heltec_tower_v2", 0x5A00_0210, b"MCRFSD37", 151552),
     ] {
+        let standard = image(hw, target_id, layout, marker, 2048);
+        for (suffix, capacity) in [
+            (b"MCRFPK04", 49152),
+            (b"MCRFPK05", 69632),
+            (b"MCRFLR20", 118784),
+            (b"MCRFLR20", 172032),
+        ] {
+            let mut tags = marker.to_vec();
+            tags.extend_from_slice(suffix);
+            let tagged = image(hw, target_id, layout, &tags, 2048);
+            let pair = signed(tagged.clone(), tagged.clone());
+            let result = build_with_staging_limits(&pair, 24576, capacity, None);
+            let eligible = spill == 151552
+                && (suffix == b"MCRFLR20" || matches!(hw, "RAK_3401" | "Heltec_t096"));
+            assert_eq!(result.is_ok(), eligible);
+            assert!(build_with_staging_limits(&pair, 24576, spill, None).is_err());
+            let mixed = signed(standard.clone(), tagged);
+            assert!(build_with_staging_limits(&mixed, 24576, capacity, None).is_err());
+            assert!(build(&mixed).is_err());
+        }
         let matched = |opts: &BuildOpts| build_with_staging_limits(opts, 8192, spill, None);
         let make = |l| image(hw, target_id, l, marker, 2048);
         let mut o = signed(make(layout), make(layout));
@@ -141,6 +163,17 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
         assert!(build(&opts(make(layout), make(layout))).is_err());
         assert!(motatool::verify(&built.bytes).is_empty());
         assert!(build_with_staging_limits(&o, 32768, spill, None).is_ok());
+        if spill == 151552 {
+            // With the 52 KiB Zephyr probe resident, GP37 lends only 24 pages.
+            let middle = build_with_staging_limits(&o, 8192, 98304, None).unwrap();
+            assert_eq!(middle.bytes, built.bytes);
+            assert_eq!(
+                built.staging_capacity.unwrap() - middle.staging_capacity.unwrap(),
+                52 * 1024
+            );
+        } else {
+            assert!(build_with_staging_limits(&o, 8192, 151552, None).is_err());
+        }
         for (settings, preapp) in [
             (0, spill),
             (4096, spill),
@@ -153,7 +186,6 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
             (8192, 98305),
             (8192, 151551),
             (8192, 151553),
-            (8192, if spill == 98304 { 151552 } else { 98304 }),
         ] {
             assert!(build_with_staging_limits(&o, settings, preapp, None).is_err());
         }
