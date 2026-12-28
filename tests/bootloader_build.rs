@@ -75,7 +75,7 @@ fn build_for(board: BootloaderBoard, storage: u8) -> motatool::Built {
         image: synthetic_image(board, storage),
         board,
         storage_profile: storage,
-        sign_seed: TEST_SEED,
+        sign_seed: Some(TEST_SEED),
     })
     .unwrap()
 }

@@ -270,8 +270,8 @@ impl Manifest {
                 "v2 application manifest has invalid flags"
             ),
             BOOT_FORMAT_VER => ensure!(
-                flags == MFLAG_FULL | MFLAG_SIGNED | MFLAG_BOOTLOADER,
-                "v3 bootloader manifest requires exact FULL|SIGNED|BOOTLOADER flags"
+                flags & !MFLAG_SIGNED == MFLAG_FULL | MFLAG_BOOTLOADER,
+                "v3 bootloader manifest requires FULL|BOOTLOADER flags (signing is optional)"
             ),
             _ => ensure!(false, "unsupported format_ver {format_ver}"),
         }

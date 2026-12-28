@@ -190,9 +190,9 @@ struct BuildBootloaderArgs {
     /// Exact OTAFIX board and storage profile.
     #[arg(long, value_enum)]
     board: CliBootloaderBoard,
-    /// Ed25519 private signing key. Bootloader packages cannot be unsigned.
+    /// Optional Ed25519 private signing key.
     #[arg(long)]
-    sign: String,
+    sign: Option<String>,
     /// Optional four-byte version assertion. The embedded BLM2 version remains authoritative.
     #[arg(long = "fw-version")]
     fw_version: Option<String>,
@@ -495,7 +495,7 @@ fn cmd_build(a: BuildArgs) -> Result<()> {
 fn cmd_build_bootloader(a: BuildBootloaderArgs) -> Result<()> {
     let (board, storage_profile) = a.board.profile();
     let image = read_bootloader_hex(&a.fw)?;
-    let sign_seed = load_key32(&a.sign).context("--sign")?;
+    let sign_seed = a.sign.as_deref().map(load_key32).transpose().context("--sign")?;
     let built = build_bootloader(&BootloaderBuildOpts {
         image,
         board,

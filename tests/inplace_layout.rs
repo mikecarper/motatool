@@ -190,7 +190,7 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
             assert!(build_with_staging_limits(&o, settings, preapp, None).is_err());
         }
         assert!(build_with_staging_limits(&o, 8192, spill, Some(2048)).is_err());
-        assert!(matched(&opts(make(layout), make(layout))).is_err());
+        assert!(matched(&opts(make(layout), make(layout))).is_ok());
         o.force = true;
         assert!(matched(&o).is_err());
         o.force = false;

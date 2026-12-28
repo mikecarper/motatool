@@ -447,8 +447,8 @@ pub struct BootloaderBuildOpts {
     pub board: BootloaderBoard,
     /// Exact successor storage profile selected by the operator.
     pub storage_profile: u8,
-    /// Bootloader packages must always be signed.
-    pub sign_seed: [u8; 32],
+    /// Optional Ed25519 signing seed.
+    pub sign_seed: Option<[u8; 32]>,
 }
 
 pub fn version_valid(version: u32) -> bool {
@@ -878,7 +878,13 @@ pub fn build_bootloader(options: &BootloaderBuildOpts) -> Result<Built> {
 
     let mut manifest_bytes = [0u8; MFL];
     manifest_bytes[off::FORMAT_VER] = BOOT_FORMAT_VER;
-    manifest_bytes[off::FLAGS] = MFLAG_FULL | MFLAG_SIGNED | MFLAG_BOOTLOADER;
+    manifest_bytes[off::FLAGS] = MFLAG_FULL
+        | MFLAG_BOOTLOADER
+        | if options.sign_seed.is_some() {
+            MFLAG_SIGNED
+        } else {
+            0
+        };
     manifest_bytes[off::HASH_ALGO] = HASH_ALGO_SHA256;
     wr_u32(
         &mut manifest_bytes,
@@ -894,10 +900,12 @@ pub fn build_bootloader(options: &BootloaderBuildOpts) -> Result<Built> {
         .copy_from_slice(&image_hash);
     manifest_bytes[off::CODEC_ID] = Codec::Full as u8;
     manifest_bytes[off::HW_ID..off::HW_ID + HW_ID_LEN].copy_from_slice(&options.board.hw_id());
-    manifest_bytes[off::SIGNER..off::SIGNER + 32]
-        .copy_from_slice(&ed25519_public_from_seed(&options.sign_seed));
-    let signature = ed25519_sign(&options.sign_seed, &manifest_bytes[..SIGNED_LEN]);
-    manifest_bytes[off::SIGNATURE..off::SIGNATURE + signature.len()].copy_from_slice(&signature);
+    if let Some(seed) = &options.sign_seed {
+        manifest_bytes[off::SIGNER..off::SIGNER + 32]
+            .copy_from_slice(&ed25519_public_from_seed(seed));
+        let signature = ed25519_sign(seed, &manifest_bytes[..SIGNED_LEN]);
+        manifest_bytes[off::SIGNATURE..off::SIGNATURE + signature.len()].copy_from_slice(&signature);
+    }
     manifest_bytes[off::APPROVAL..off::APPROVAL + APPROVAL_NONE.len()]
         .copy_from_slice(&APPROVAL_NONE);
 

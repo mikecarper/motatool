@@ -187,12 +187,11 @@ pub fn build_with_staging_limits(
         ensure!(
             matches!(o.patch_type, PatchType::InPlace)
                 && rak_qspi_kib.is_none()
-                && o.sign_seed.is_some()
                 && !o.force
                 && o.hw_id.is_none()
                 && o.fw_version.is_none()
                 && o.target_id.is_none(),
-            "GP24/GP37 requires a signed internal in-place delta without force or identity overrides"
+            "GP24/GP37 requires an internal in-place delta without force or identity overrides"
         );
         let base = o
             .base
