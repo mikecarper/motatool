@@ -12,10 +12,10 @@ to live in the MeshCore tree, kept **byte-for-byte compatible** with the firmwar
 | Command | State |
 |---|---|
 | `build` (full image) | ✅ byte-identical to the firmware's own output |
-| `build-bootloader` (application-preserving nRF52840 OTAFIX) | supported: signed, exact-manifest v3 package |
+| `build-bootloader` (application-preserving nRF52840 OTAFIX) | supported: optionally signed, exact-manifest v3 package |
 | `build --base` sequential (ESP32) | ✅ **pure Rust** delta (no runtime detools) — see [Deltas](#deltas) |
 | `build --base` in-place (nRF52) | ✅ **pure Rust** delta (no runtime detools) — see [Deltas](#deltas) |
-| `verify` | ✅ application v2 + strict signed nRF52 bootloader v3 contract |
+| `verify` | ✅ application v2 + strict nRF52 bootloader v3 contract (signing optional) |
 | `inspect` | ✅ manifest fields + embedded v3 bootloader identity/capabilities |
 | `keygen` | ✅ Ed25519 signing keypair |
 | `serve` (USB serial + WiFi TCP) | ✅ folder relay + pull-to-folder capture + `--seed` warm-start — see [Serve](#serve) |
@@ -78,7 +78,7 @@ qualified nRF52840 boards. It is not a general bootloader wrapper and does not a
 device. Use the exact board-specific OTAFIX Intel HEX produced by the MeshCore release flow and protect the
 signing key as production material.
 
-The command accepts `--fw`, `--board`, mandatory `--sign`, and either `--out-dir` or `--out`. It extracts
+The command accepts `--fw`, `--board`, optional `--sign`, and either `--out-dir` or `--out`. It extracts
 exactly `0xF4000..0xFE000` from the Intel HEX as a 40 KiB image, fills gaps with erased-flash `0xFF`, and
 ignores records outside that bootloader region. Optional `--fw-version X.Y.Z.CHANNEL` is an assertion against
 the version embedded in the image; it never overrides that version. Preview channels are 1 through 254 and
@@ -86,9 +86,9 @@ a stable release uses channel 255. Zero, an all-ones version, and mismatched ass
 
 Every output has the strict MeshCore bootloader profile:
 
-- Format v3 with flags exactly `FULL|SIGNED|BOOTLOADER`, `CODEC_FULL`, a zero base hash, and an erased
+- Format v3 with flags `FULL|BOOTLOADER` (plus `SIGNED` when `--sign` is provided), `CODEC_FULL`, a zero base hash, and an erased
   approval field. Ordinary application packages remain format v2.
-- A 40 KiB image and payload split into exactly 40 blocks of 1024 bytes. Including framing, the signed
+- A 40 KiB image and payload split into exactly 40 blocks of 1024 bytes. Including framing, the
   manifest, and leaves, the complete container is exactly 41,330 bytes.
 - A sane nRF52840 vector table: an aligned stack pointer in RAM and a Thumb reset vector inside the
   bootloader region.
@@ -301,10 +301,10 @@ either `RAK_3401` (`0x5A340100`) or `Heltec_t096` (`0x5A009600`).
 Each must use the internal hybrid layout at `0x26000` and fit within
 696 KiB including EndF, leaving 100 KiB above the app.
 The example limit then rises to 272 KiB. These two target IDs require
-a signed in-place delta even when the package fits without extra pages.
+an in-place delta (signing is optional) even when the package fits without extra pages.
 
-Experimental GP37 uses the marker `MCRFSD37` and the same signature,
-internal hybrid layout and 696 KiB limit. Both images must use the same
+Experimental GP37 uses the marker `MCRFSD37` and the same
+internal hybrid layout and 696 KiB limit (signing is optional). Both images must use the same
 hardware and GP37 application target.
 
 | Hardware ID | GP37 target |
