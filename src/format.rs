@@ -148,7 +148,7 @@ pub enum Codec {
     Full = 0,
     DetoolsSequential = 1,  // ESP32 A/B
     DetoolsInplace = 2,     // nRF52 single-slot
-    DetoolsInplaceUpkr = 3, // SD06 framed CRLE payload
+    DetoolsInplaceUpkr = 3, // nRF52 framed CRLE payload
 }
 
 impl Codec {

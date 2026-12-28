@@ -23,7 +23,7 @@ enum CliPatchType {
     Sequential,
     #[value(name = "in-place")]
     InPlace,
-    /// Signed RAK3401/T096 SD06 receivers with OTAFIX codec 3.
+    /// Signed nRF52 updates for receivers with OTAFIX codec 3.
     #[value(name = "in-place-upkr")]
     InPlaceUpkr,
 }
@@ -217,7 +217,7 @@ struct BuildArgs {
     /// with its EndF trailer — the device applies the delta to exactly this running image.
     #[arg(long)]
     base: Option<String>,
-    /// Delta layout. Use in-place-upkr only for signed SD06 updates with codec 3 support.
+    /// Delta layout. Use in-place-upkr only for signed nRF52 updates with codec 3 support.
     #[arg(long = "patch-type", default_value = "sequential")]
     patch_type: CliPatchType,
     /// Override the in-place apply window. By default it is derived from authenticated nRF52 layout

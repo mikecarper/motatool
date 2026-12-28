@@ -179,10 +179,28 @@ pub fn build_with_staging_limits(
 ) -> Result<Built> {
     let from_fw = parse_ident(&o.fw);
     let upkr = o.patch_type == PatchType::InPlaceUpkr;
-    ensure!(
-        !upkr || gp_profile(from_fw.target_id).is_some_and(|p| p.sd06),
-        "in-place-upkr requires a matching SD06 RAK3401 or T096 receiver with codec 3"
-    );
+    if upkr {
+        let base = o
+            .base
+            .as_deref()
+            .context("in-place-upkr requires a base image")?;
+        let from = parse_ident(base);
+        ensure!(
+            o.sign_seed.is_some() && !o.force && o.hw_id.is_none()
+                && o.fw_version.is_none() && o.target_id.is_none()
+                && o.segment_size == NRF52_INPLACE_SEGMENT
+                && !from.hw_id.is_empty() && from.hw_id == from_fw.hw_id
+                && from.target_id != 0 && from.target_id == from_fw.target_id
+                && parse_nrf52_layout(base)?.is_some() && parse_nrf52_layout(&o.fw)?.is_some(),
+            "in-place-upkr requires signed matching nRF52 images with layout records, 4 KiB segments and no overrides"
+        );
+        if let Some(profile) = gp_profile(from_fw.target_id) {
+            ensure!(
+                profile.sd06,
+                "legacy GP receivers do not support Upkr deltas"
+            );
+        }
+    }
     if preapp_spill != 0 {
         ensure!(
             matches!(
@@ -229,7 +247,7 @@ pub fn build_with_staging_limits(
     }
     if let Some(kib) = rak_qspi_kib {
         ensure!(
-            matches!(o.patch_type, PatchType::InPlace)
+            matches!(o.patch_type, PatchType::InPlace | PatchType::InPlaceUpkr)
                 && spill == 0 && !o.force && o.hw_id.is_none() && o.target_id.is_none(),
             "RAK QSPI requires an in-place delta without settings spill, force or identity overrides"
         );

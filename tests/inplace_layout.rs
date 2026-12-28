@@ -340,3 +340,39 @@ fn unified_rak_uses_only_confirmed_qspi_for_container() {
         assert!(build_with_staging(&o, 0, Some(2048)).is_err());
     }
 }
+
+#[test]
+fn signed_upkr_uses_the_installed_layout_on_internal_sd_and_qspi() {
+    use motatool::format::{NRF52_LAYOUT_FLAG_QSPI, NRF52_LAYOUT_FLAG_SD};
+    for flags in [0, NRF52_LAYOUT_FLAG_SD, NRF52_LAYOUT_FLAG_QSPI] {
+        let layout = Nrf52Layout {
+            app_base: NRF52_APP_BASE_S140_V7,
+            linked_app_end: NRF52_APP_END,
+            stage_ceiling: NRF52_APP_END,
+            flags,
+        };
+        let a = image_with_layout(0x2000, layout, 1);
+        let b = image_with_layout(0x2100, layout, 2);
+        let mut pair = opts(b, a);
+        let plain = build(&pair).unwrap();
+        pair.patch_type = PatchType::InPlaceUpkr;
+        assert!(build(&pair).is_err());
+        pair.sign_seed = Some([9; 32]);
+        if std::process::Command::new("upkr")
+            .arg("--help")
+            .output()
+            .is_ok()
+        {
+            let packed = build(&pair).unwrap();
+            assert_eq!(packed.manifest.codec_id, 3);
+            assert_eq!(packed.inplace_memory, plain.inplace_memory);
+            assert_eq!(packed.manifest.image_hash, plain.manifest.image_hash);
+            assert!(motatool::verify(&packed.bytes).is_empty());
+        }
+        pair.force = true;
+        assert!(build(&pair).is_err());
+        pair.force = false;
+        pair.base = None;
+        assert!(build(&pair).is_err());
+    }
+}
