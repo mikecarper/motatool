@@ -99,13 +99,17 @@ fn cases() -> Vec<(String, Vec<u8>, Vec<u8>)> {
 fn assert_case(name: &str, base: &[u8], target: &[u8], ptype: PatchType, mem: u32, seg: u32) {
     let patch = match ptype {
         PatchType::Sequential => encode::encode_sequential(base, target),
-        PatchType::InPlace => encode::encode_in_place(base, target, mem, seg),
+        PatchType::InPlace | PatchType::InPlaceUpkr => {
+            encode::encode_in_place(base, target, mem, seg)
+        }
     };
 
     // Deterministic: identical inputs must yield identical bytes (no nondeterminism/races).
     let patch2 = match ptype {
         PatchType::Sequential => encode::encode_sequential(base, target),
-        PatchType::InPlace => encode::encode_in_place(base, target, mem, seg),
+        PatchType::InPlace | PatchType::InPlaceUpkr => {
+            encode::encode_in_place(base, target, mem, seg)
+        }
     };
     assert_eq!(patch, patch2, "[{name}] encoder is not deterministic");
 

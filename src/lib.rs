@@ -15,6 +15,7 @@ pub mod merkle;
 pub mod serve;
 pub mod targets;
 pub mod transport;
+mod upkr;
 pub mod verify;
 
 pub use bootloader::{

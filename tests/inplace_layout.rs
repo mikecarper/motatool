@@ -121,6 +121,31 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
         sign_seed: Some(seed),
         ..opts(fw, base)
     };
+    for (hw, tid) in [("RAK_3401", 0x5A34_0120), ("Heltec_t096", 0x5A00_9620)] {
+        let a = image(hw, tid, layout, b"MCRFSD37 MCRFPK06", 2048);
+        let mut pair = signed(a.clone(), a.clone());
+        assert!(build_with_staging_limits(&pair, 8192, 69632, None).is_ok());
+        assert!(build_with_staging_limits(&pair, 8192, 151552, None).is_err());
+        pair.patch_type = PatchType::InPlaceUpkr;
+        if std::process::Command::new("upkr")
+            .arg("--help")
+            .output()
+            .is_ok()
+        {
+            let built = build(&pair).unwrap();
+            assert_eq!(built.manifest.codec_id, 3);
+            assert_eq!(built.bytes[built.manifest.payload_off()], 0x12);
+            assert!(motatool::verify(&built.bytes).is_empty());
+        }
+        pair.sign_seed = None;
+        assert!(build(&pair).is_err());
+        pair.sign_seed = Some(seed);
+        pair.base = Some(image(hw, tid, layout, b"MCRFSD37 MCRFPK05", 2048));
+        assert!(build(&pair).is_err());
+        pair.fw = image(hw, tid - 16, layout, b"MCRFSD37 MCRFPK05", 2048);
+        pair.base = Some(pair.fw.clone());
+        assert!(build(&pair).is_err());
+    }
     for (hw, target_id, marker, spill) in [
         ("Heltec_t096", 0x5A00_9600, b"MCRFSD24", 98304),
         ("RAK_3401", 0x5A34_0100, b"MCRFSD24", 98304),

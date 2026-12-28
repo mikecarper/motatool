@@ -90,14 +90,15 @@ struct GpProfile {
     hw: &'static str,
     marker: &'static [u8; 8],
     max_spill: u32,
+    sd06: bool,
 }
 
 fn gp_profile(target: u32) -> Option<GpProfile> {
     let (hw, marker, max_spill) = match target {
         0x5A34_0100 => ("RAK_3401", b"MCRFSD24", GP24_SPILL),
         0x5A00_9600 => ("Heltec_t096", b"MCRFSD24", GP24_SPILL),
-        0x5A34_0110 => ("RAK_3401", b"MCRFSD37", GP37_SPILL),
-        0x5A00_9610 => ("Heltec_t096", b"MCRFSD37", GP37_SPILL),
+        0x5A34_0110 | 0x5A34_0120 => ("RAK_3401", b"MCRFSD37", GP37_SPILL),
+        0x5A00_9610 | 0x5A00_9620 => ("Heltec_t096", b"MCRFSD37", GP37_SPILL),
         0x5A05_6210 => ("GAT562_30S_Mesh_Kit", b"MCRFSD37", GP37_SPILL),
         0x5A00_0210 => ("Heltec_tower_v2", b"MCRFSD37", GP37_SPILL),
         _ => return None,
@@ -106,6 +107,7 @@ fn gp_profile(target: u32) -> Option<GpProfile> {
         hw,
         marker,
         max_spill,
+        sd06: matches!(target, 0x5A34_0120 | 0x5A00_9620),
     })
 }
 
@@ -145,6 +147,15 @@ fn gp_image(image: &[u8], profile: &GpProfile) -> Result<Option<GpStorage>> {
     if !has(profile.marker) {
         return Ok(None);
     }
+    if profile.sd06 != has(b"MCRFPK06") {
+        return Ok(None);
+    }
+    if profile.sd06 {
+        return Ok(
+            (!has(b"MCRFPK04") && !has(b"MCRFPK05") && !has(b"MCRFLR20"))
+                .then_some(GpStorage::PackedRam),
+        );
+    }
     let packable = profile.hw == "RAK_3401" || profile.hw == "Heltec_t096";
     Ok(
         match (has(b"MCRFPK04"), has(b"MCRFPK05"), has(b"MCRFLR20")) {
@@ -167,6 +178,11 @@ pub fn build_with_staging_limits(
     rak_qspi_kib: Option<u32>,
 ) -> Result<Built> {
     let from_fw = parse_ident(&o.fw);
+    let upkr = o.patch_type == PatchType::InPlaceUpkr;
+    ensure!(
+        !upkr || gp_profile(from_fw.target_id).is_some_and(|p| p.sd06),
+        "in-place-upkr requires a matching SD06 RAK3401 or T096 receiver with codec 3"
+    );
     if preapp_spill != 0 {
         ensure!(
             matches!(
@@ -185,7 +201,7 @@ pub fn build_with_staging_limits(
             .is_some_and(|b| gp_profile(parse_ident(b).target_id).is_some())
     {
         ensure!(
-            matches!(o.patch_type, PatchType::InPlace)
+            matches!(o.patch_type, PatchType::InPlace | PatchType::InPlaceUpkr)
                 && rak_qspi_kib.is_none()
                 && o.sign_seed.is_some()
                 && !o.force
@@ -376,7 +392,7 @@ fn build_delta(o: &BuildOpts, ident: &FwIdent, image: &[u8], base_fw: &[u8]) -> 
     }
     let (base_image, base_hash) = ensure_endf(base_fw, &base_ident);
 
-    // Both patch types are the pure-Rust encoder now — no detools/Python at runtime.
+    // Only codec 3 invokes the optional Upkr host encoder.
     let delta = match o.patch_type {
         PatchType::Sequential => DeltaBuilt {
             codec: Codec::DetoolsSequential,
@@ -384,16 +400,20 @@ fn build_delta(o: &BuildOpts, ident: &FwIdent, image: &[u8], base_fw: &[u8]) -> 
             base_hash,
             inplace: None,
         },
-        PatchType::InPlace => {
+        PatchType::InPlace | PatchType::InPlaceUpkr => {
             let plan = plan_inplace(o, &base_image, image)?;
+            let (mut payload, body) =
+                crate::encode::inplace_parts(&base_image, image, plan.memory, o.segment_size);
+            let codec = if o.patch_type == PatchType::InPlaceUpkr {
+                crate::upkr::append_frames(&mut payload, &body)?;
+                Codec::DetoolsInplaceUpkr
+            } else {
+                payload.extend(body);
+                Codec::DetoolsInplace
+            };
             DeltaBuilt {
-                codec: Codec::DetoolsInplace,
-                payload: crate::encode::encode_in_place(
-                    &base_image,
-                    image,
-                    plan.memory,
-                    o.segment_size,
-                ),
+                codec,
+                payload,
                 base_hash,
                 inplace: Some(plan),
             }

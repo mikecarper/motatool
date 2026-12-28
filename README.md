@@ -252,6 +252,22 @@ python3 scripts/sync_meshcore_targets.py --check \
 
 ## Deltas
 
+For signed SD06 updates on RAK3401 Auto or Heltec T096, OTAFIX 2.4.24
+development builds can expand an Upkr-compressed delta during apply.
+Use this option only with a matching MeshCore receiver, target 5A340120 or
+5A009620, reporting MCRFPK06 and codec bit 3. Install the host encoder once.
+
+```sh
+cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked upkr
+motatool build --base running.bin --fw next.bin --patch-type in-place-upkr --sign owner.key --out update.mota
+```
+
+The signed bytes include the clear detools geometry, a 32-bit body length
+and independently framed 4096-byte chunks. The size check uses the entire
+stored package. Use only live spill estimates. Ordinary delta builds work
+without Upkr. Existing loaders use `--patch-type in-place`.
+
+
 ```sh
 # diff a NEW firmware against the device's current image -> a tiny delta .mota
 motatool build --base running_firmware.bin --fw new_firmware.bin --out-dir ./motas                 # sequential (ESP32)

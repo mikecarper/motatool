@@ -146,8 +146,9 @@ pub mod seeder {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Codec {
     Full = 0,
-    DetoolsSequential = 1, // ESP32 A/B
-    DetoolsInplace = 2,    // nRF52 single-slot
+    DetoolsSequential = 1,  // ESP32 A/B
+    DetoolsInplace = 2,     // nRF52 single-slot
+    DetoolsInplaceUpkr = 3, // SD06 framed CRLE payload
 }
 
 impl Codec {
@@ -156,6 +157,7 @@ impl Codec {
             0 => Some(Codec::Full),
             1 => Some(Codec::DetoolsSequential),
             2 => Some(Codec::DetoolsInplace),
+            3 => Some(Codec::DetoolsInplaceUpkr),
             _ => None,
         }
     }
@@ -165,6 +167,7 @@ impl Codec {
             Codec::Full => "full",
             Codec::DetoolsSequential => "detools-sequential",
             Codec::DetoolsInplace => "detools-in-place",
+            Codec::DetoolsInplaceUpkr => "detools-in-place-upkr",
         }
     }
     /// Short tag as used in auto-generated filenames.
@@ -173,6 +176,7 @@ impl Codec {
             Codec::Full => "full",
             Codec::DetoolsSequential => "seqdelta",
             Codec::DetoolsInplace => "ipdelta",
+            Codec::DetoolsInplaceUpkr => "ipdelta-upkr",
         }
     }
 }
