@@ -227,8 +227,8 @@ struct BuildArgs {
     /// Estimated extra staging bytes from the receiver's live "ota ram" reply.
     #[arg(long, default_value_t = 0)]
     settings_spill: u32,
-    /// Signed GP24/GP37 delta only. Sum live preapp and lowram bytes from "ota ram".
-    /// For preapp=98304 or preapp=151552 add 20480 only when lowram=20480 is reported.
+    /// Paired receiver delta only. Sum live preapp and lowram bytes from "ota ram".
+    /// For preapp=98304, 151552 or 155648 add 20480 only when lowram=20480 is reported.
     #[arg(long, requires = "settings_spill", conflicts_with = "rak_qspi_kib",
           value_parser = parse_preapp_spill)]
     preapp_spill: Option<u32>,
@@ -380,7 +380,7 @@ fn cmd_transport_size(a: TransportSizeArgs) -> Result<()> {
 
 fn parse_preapp_spill(s: &str) -> Result<u32> {
     match s {
-        "49152" | "69632" | "98304" | "118784" | "151552" | "172032" => Ok(s.parse()?),
+        "49152" | "69632" | "98304" | "118784" | "151552" | "172032" | "176128" => Ok(s.parse()?),
         _ => anyhow::bail!("expected the live preapp plus lowram estimate in bytes"),
     }
 }
