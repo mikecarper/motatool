@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.74"
 description = "Build, verify, inspect, and serve MeshCore .mota firmware-update containers."
 license = "GPL-3.0-or-later"
-repository = "https://github.com/vk496/motatool"
+repository = "https://github.com/mikecarper/motatool"
 
 [[bin]]
 name = "motatool"
