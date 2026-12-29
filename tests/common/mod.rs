@@ -22,7 +22,7 @@ const SHIM_SRC: &str = include_str!("../../scripts/detools_shim.py");
 fn ptype_arg(p: PatchType) -> &'static str {
     match p {
         PatchType::Sequential => "sequential",
-        PatchType::InPlace => "in-place",
+        PatchType::InPlace | PatchType::InPlaceUpkr => "in-place",
     }
 }
 

@@ -252,6 +252,23 @@ python3 scripts/sync_meshcore_targets.py --check \
 
 ## Deltas
 
+OTAFIX 2.4.24 development builds expand signed Upkr deltas during apply
+from internal storage, SD or QSPI. Use a compatible MeshCore receiver with
+bit 3 in its installed loader's `ota self` codec mask. Supply the exact
+running firmware as the base. Both images must have matching hardware and
+target IDs and valid nRF52 layout records. Install the host encoder once.
+
+```sh
+cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked upkr
+motatool build --base running.bin --fw next.bin --patch-type in-place-upkr --sign owner.key --out update.mota
+```
+
+The signed bytes include the clear detools geometry, a 32-bit body length
+and independently framed 4096-byte chunks. The size check uses the entire
+stored package. Use only live spill estimates. Ordinary delta builds work
+without Upkr. Existing loaders use `--patch-type in-place`.
+
+
 ```sh
 # diff a NEW firmware against the device's current image -> a tiny delta .mota
 motatool build --base running_firmware.bin --fw new_firmware.bin --out-dir ./motas                 # sequential (ESP32)

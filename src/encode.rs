@@ -32,6 +32,8 @@ pub enum PatchType {
     Sequential,
     /// Reconstructs within one bounded window that starts holding the running image (nRF52 single-slot).
     InPlace,
+    /// In-place detools with a clear geometry header and independent Upkr frames.
+    InPlaceUpkr,
 }
 
 const PATCH_TYPE_SEQUENTIAL: u8 = 0;
@@ -69,6 +71,17 @@ pub fn encode_sequential(from: &[u8], to: &[u8]) -> Vec<u8> {
 /// The base is conceptually shifted up by `shift_size` so writing each reconstructed segment low never
 /// clobbers base bytes a later segment still needs; segment `i` diffs against `base[max((i+1)*seg - shift, 0)..]`.
 pub fn encode_in_place(from: &[u8], to: &[u8], memory_size: u32, segment_size: u32) -> Vec<u8> {
+    let (mut header, body) = inplace_parts(from, to, memory_size, segment_size);
+    header.extend(body);
+    header
+}
+
+pub(crate) fn inplace_parts(
+    from: &[u8],
+    to: &[u8],
+    memory_size: u32,
+    segment_size: u32,
+) -> (Vec<u8>, Vec<u8>) {
     let mem = memory_size as usize;
     let seg = segment_size as usize;
     assert!(
@@ -98,11 +111,12 @@ pub fn encode_in_place(from: &[u8], to: &[u8], memory_size: u32, segment_size: u
     patch.extend(pack_size(shift_size as i64));
     patch.extend(pack_size(from.len() as i64)); // from_size = ORIGINAL length (pre-shift-truncation)
     patch.extend(pack_size(to.len() as i64));
-    if to.is_empty() {
-        return patch;
-    }
-    patch.extend(crle_compress(&segments));
-    patch
+    let body = if to.is_empty() {
+        Vec::new()
+    } else {
+        crle_compress(&segments)
+    };
+    (patch, body)
 }
 
 /// Shift the base up by as many whole segments as the spare memory allows (>= `minimum_shift`), so a
