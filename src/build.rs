@@ -136,6 +136,16 @@ fn gp_profile(target: u32) -> Option<GpProfile> {
     })
 }
 
+/// SD06 receivers use assigned IDs rather than hashes of the environment name.
+pub fn sd06_environment(target: u32) -> Option<String> {
+    let profile = gp_profile(target).filter(|p| p.sd06)?;
+    let prefix = match profile.hw {
+        "RAK4631" => "RAK_4631",
+        hw => hw,
+    };
+    Some(format!("{prefix}_repeater_sd06"))
+}
+
 #[derive(PartialEq)]
 enum GpStorage {
     Standard,

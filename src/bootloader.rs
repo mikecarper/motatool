@@ -904,7 +904,8 @@ pub fn build_bootloader(options: &BootloaderBuildOpts) -> Result<Built> {
         manifest_bytes[off::SIGNER..off::SIGNER + 32]
             .copy_from_slice(&ed25519_public_from_seed(seed));
         let signature = ed25519_sign(seed, &manifest_bytes[..SIGNED_LEN]);
-        manifest_bytes[off::SIGNATURE..off::SIGNATURE + signature.len()].copy_from_slice(&signature);
+        manifest_bytes[off::SIGNATURE..off::SIGNATURE + signature.len()]
+            .copy_from_slice(&signature);
     }
     manifest_bytes[off::APPROVAL..off::APPROVAL + APPROVAL_NONE.len()]
         .copy_from_slice(&APPROVAL_NONE);

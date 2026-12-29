@@ -499,7 +499,12 @@ fn cmd_build(a: BuildArgs) -> Result<()> {
 fn cmd_build_bootloader(a: BuildBootloaderArgs) -> Result<()> {
     let (board, storage_profile) = a.board.profile();
     let image = read_bootloader_hex(&a.fw)?;
-    let sign_seed = a.sign.as_deref().map(load_key32).transpose().context("--sign")?;
+    let sign_seed = a
+        .sign
+        .as_deref()
+        .map(load_key32)
+        .transpose()
+        .context("--sign")?;
     let built = build_bootloader(&BootloaderBuildOpts {
         image,
         board,
@@ -895,21 +900,23 @@ fn package_version_str(m: &Manifest) -> String {
     }
 }
 
-fn package_target_label(m: &Manifest, blob: &[u8]) -> &'static str {
+fn package_target_label(m: &Manifest, blob: &[u8]) -> String {
     if !m.is_bootloader() {
-        return targets::label(m.target_id);
+        return motatool::build::sd06_environment(m.target_id)
+            .unwrap_or_else(|| targets::label(m.target_id).to_owned());
     }
     let Some(payload_end) = m.payload_off().checked_add(m.payload_size as usize) else {
-        return "unsupported bootloader";
+        return "unsupported bootloader".into();
     };
     let Some(payload) = blob.get(m.payload_off()..payload_end) else {
-        return "unsupported bootloader";
+        return "unsupported bootloader".into();
     };
     let Ok(identity) = validate_bootloader_image(payload, m.target_id, &m.hw_id, m.fw_version)
     else {
-        return "unsupported bootloader";
+        return "unsupported bootloader".into();
     };
     BootloaderBoard::from_identity(identity.board_id, &identity.device_name)
         .and_then(|board| board.profile_name(identity.storage_flags))
         .unwrap_or("unsupported bootloader")
+        .to_owned()
 }

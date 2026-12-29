@@ -66,7 +66,9 @@ pub const BOOTLOADER_RELEVANT_APPLICATION_TARGETS: &[(u32, &str)] = &[
         "ThinkNode_M3_repeater_lora_ota_no_external_sensors",
     ),
     (0x2fa509c1, "RAK_3401_repeater_lora_ota_no_external_sensors"),
+    (0xaf0b81dd, "RAK_3401_repeater_unified_lora_ota"),
     (0x29a0da19, "RAK_4631_repeater_lora_ota_no_external_sensors"),
+    (0x05f5ffae, "RAK_4631_repeater_unified_lora_ota"),
     (
         0x76f3c984,
         "RAK_4631_repeater_bridge_rs232_serial1_lora_ota_no_external_sensors",
@@ -100,6 +102,29 @@ mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
     use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn qualification_receivers_have_their_exact_environment_names() {
+        for (id, name) in [
+            (0x05f5ffae, "RAK_4631_repeater_unified_lora_ota"),
+            (0xaf0b81dd, "RAK_3401_repeater_unified_lora_ota"),
+            (0x04c34a4b, "MeshTracker_X1_repeater"),
+            (0x35c05372, "PCA10056_repeater"),
+            (0x5faa225b, "LilyGo_T-Echo-Lite_repeater_lora_ota"),
+        ] {
+            assert_eq!(label(id), name);
+            assert!(crate::build::sd06_environment(id).is_none());
+        }
+        for (id, name) in [
+            (0x5a463120, "RAK_4631_repeater_sd06"),
+            (0x5a340120, "RAK_3401_repeater_sd06"),
+            (0x5a009620, "Heltec_t096_repeater_sd06"),
+        ] {
+            assert_eq!(crate::build::sd06_environment(id).as_deref(), Some(name));
+        }
+        assert!(crate::build::sd06_environment(0x5a009610).is_none());
+        assert_eq!(label(0), "N/A");
+    }
 
     #[test]
     fn target_inventory_hashes_are_valid_and_unique() {
@@ -393,6 +418,7 @@ static TABLE: &[(u32, &str)] = &[
     (0x40818863, "LilyGo_T-Echo-Lite_non_shell_companion_radio_ble"),
     (0x65deac33, "LilyGo_T-Echo-Lite_non_shell_companion_radio_usb"),
     (0xd86cf67a, "LilyGo_T-Echo-Lite_repeater"),
+    (0x5faa225b, "LilyGo_T-Echo-Lite_repeater_lora_ota"),
     (0xed73ac03, "LilyGo_T-Echo-Lite_room_server"),
     (0xab0d550a, "LilyGo_T-Echo_Card_companion_radio_ble"),
     (0x1bd2a266, "LilyGo_T-Echo_Card_companion_radio_usb"),
@@ -462,6 +488,7 @@ static TABLE: &[(u32, &str)] = &[
     (0xe6bff8f9, "M5Stack_Unit_C6L_repeater"),
     (0xb9cd26cb, "M5Stack_Unit_C6L_room_server"),
     (0x9bc34bd5, "Mesh_pocket_repeater"),
+    (0x04c34a4b, "MeshTracker_X1_repeater"),
     (0xdbfe2675, "Meshadventurer_sx1262_companion_radio_ble"),
     (0xb00241d0, "Meshadventurer_sx1262_companion_radio_usb"),
     (0x88e77fee, "Meshadventurer_sx1262_kiss_modem"),
@@ -505,6 +532,7 @@ static TABLE: &[(u32, &str)] = &[
     (0x8174cbdc, "nibble_zero_connect_repeater_bridge_espnow_"),
     (0x0bf0f061, "nibble_zero_connect_room_server_"),
     (0x2509dd80, "nibble_zero_connect_terminal_chat_"),
+    (0x35c05372, "PCA10056_repeater"),
     (0x56293b24, "ProMicro_companion_radio_ble"),
     (0x8c81078c, "ProMicro_companion_radio_usb"),
     (0xbd6a1c97, "ProMicro_kiss_modem"),
