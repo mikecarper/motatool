@@ -2,6 +2,10 @@
 
 Build, verify, inspect, and serve **MeshCore `.mota` firmware-update containers**.
 
+This fork of [vk496's motatool](https://github.com/vk496/motatool) adds
+[OTAFIX bootloader packages](#bootloader-packages) and [Upkr-compressed deltas](#deltas).
+It checks whether an update fits the storage available on the target nRF52 board.
+
 A `.mota` is a self-verifying, optionally signed package of a firmware update that [MeshCore](https://github.com/meshcore-dev/MeshCore)
 nodes fetch over LoRa, block by block. This tool makes those packages, checks them, serves a folder of them
 to a node, and diffs firmware into tiny delta updates. It is a Rust rewrite of the C++ `motatool` that used
