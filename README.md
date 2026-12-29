@@ -252,7 +252,7 @@ python3 scripts/sync_meshcore_targets.py --check \
 
 ## Deltas
 
-OTAFIX 2.4.24 development builds expand signed Upkr deltas during apply
+OTAFIX 2.4.24 development builds expand Upkr deltas during apply
 from internal storage, SD or QSPI. Use a compatible MeshCore receiver with
 bit 3 in its installed loader's `ota self` codec mask. Supply the exact
 running firmware as the base. Both images must have matching hardware and

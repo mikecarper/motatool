@@ -186,13 +186,13 @@ pub fn build_with_staging_limits(
             .context("in-place-upkr requires a base image")?;
         let from = parse_ident(base);
         ensure!(
-            o.sign_seed.is_some() && !o.force && o.hw_id.is_none()
+            !o.force && o.hw_id.is_none()
                 && o.fw_version.is_none() && o.target_id.is_none()
                 && o.segment_size == NRF52_INPLACE_SEGMENT
                 && !from.hw_id.is_empty() && from.hw_id == from_fw.hw_id
                 && from.target_id != 0 && from.target_id == from_fw.target_id
                 && parse_nrf52_layout(base)?.is_some() && parse_nrf52_layout(&o.fw)?.is_some(),
-            "in-place-upkr requires signed matching nRF52 images with layout records, 4 KiB segments and no overrides"
+            "in-place-upkr requires matching nRF52 images with layout records, 4 KiB segments and no overrides"
         );
         if let Some(profile) = gp_profile(from_fw.target_id) {
             ensure!(
