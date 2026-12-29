@@ -84,6 +84,8 @@ const LOW_RAM: u32 = 5 * NRF52_INPLACE_SEGMENT;
 const PACKED_RAM: u32 = PACKED_SPILL + LOW_RAM;
 const ZEPHYR_RAM: u32 = GP24_SPILL + LOW_RAM;
 const LOAN_RAM: u32 = GP37_SPILL + LOW_RAM;
+const GP38_SPILL: u32 = NRF52_APP_BASE_S140_V7 - 0x1000;
+const LOAN_RAM_V7: u32 = GP38_SPILL + LOW_RAM;
 const GP_APP_LIMIT: usize = (0xD4000 - NRF52_APP_BASE_S140_V6) as usize;
 
 struct GpProfile {
@@ -97,18 +99,51 @@ fn gp_profile(target: u32) -> Option<GpProfile> {
     let (hw, marker, max_spill) = match target {
         0x5A34_0100 => ("RAK_3401", b"MCRFSD24", GP24_SPILL),
         0x5A00_9600 => ("Heltec_t096", b"MCRFSD24", GP24_SPILL),
-        0x5A34_0110 | 0x5A34_0120 => ("RAK_3401", b"MCRFSD37", GP37_SPILL),
-        0x5A00_9610 | 0x5A00_9620 => ("Heltec_t096", b"MCRFSD37", GP37_SPILL),
+        0x5A34_0110 => ("RAK_3401", b"MCRFSD37", GP37_SPILL),
+        0x5A00_9610 => ("Heltec_t096", b"MCRFSD37", GP37_SPILL),
         0x5A05_6210 => ("GAT562_30S_Mesh_Kit", b"MCRFSD37", GP37_SPILL),
         0x5A00_0210 => ("Heltec_tower_v2", b"MCRFSD37", GP37_SPILL),
+        0x5A05_6220 => ("GAT562_30S_Mesh_Kit", b"MCRFSD37", GP37_SPILL),
+        0x5A10_0120 => ("Mesh_pocket", b"MCRFSD37", GP37_SPILL),
+        0x5A00_0220 => ("Heltec_tower_v2", b"MCRFSD37", GP37_SPILL),
+        0x5A00_9620 => ("Heltec_t096", b"MCRFSD37", GP37_SPILL),
+        0x5A00_0120 => ("Heltec_t1", b"MCRFSD37", GP37_SPILL),
+        0x5A01_1420 => ("Heltec_t114", b"MCRFSD37", GP37_SPILL),
+        0x5A10_0220 => ("KeepteenLT1", b"MCRFSD37", GP37_SPILL),
+        0x5A10_0320 => ("LilyGo_T-Echo", b"MCRFSD37", GP37_SPILL),
+        0x5A10_0420 => ("LilyGo_T-Echo-Lite", b"MCRFSD37", GP37_SPILL),
+        0x5A10_0520 => ("MeshTracker_X1", b"MCRFSD37", GP38_SPILL),
+        0x5A10_0620 => ("Minewsemi_me25ls01", b"MCRFSD37", GP38_SPILL),
+        0x5A10_0720 => ("PCA10056", b"MCRFSD37", GP37_SPILL),
+        0x5A10_0820 => ("ProMicro", b"MCRFSD37", GP37_SPILL),
+        0x5A10_0920 => ("SenseCap_Solar", b"MCRFSD37", GP38_SPILL),
+        0x5A10_0020 => ("t1000e", b"MCRFSD37", GP38_SPILL),
+        0x5A10_1120 => ("ThinkNode_M1", b"MCRFSD37", GP37_SPILL),
+        0x5A10_1320 => ("ThinkNode_M3", b"MCRFSD37", GP37_SPILL),
+        0x5A10_1620 => ("ThinkNode_M6", b"MCRFSD37", GP37_SPILL),
+        0x5A10_1720 => ("WioTrackerL1", b"MCRFSD37", GP38_SPILL),
+        0x5A34_0120 => ("RAK_3401", b"MCRFSD37", GP37_SPILL),
+        0x5A46_3120 => ("RAK4631", b"MCRFSD37", GP37_SPILL),
+        0x5A10_1820 => ("RAK_WisMesh_Tag", b"MCRFSD37", GP37_SPILL),
+        0x5A10_1920 => ("Xiao_nrf52", b"MCRFSD37", GP38_SPILL),
         _ => return None,
     };
     Some(GpProfile {
         hw,
         marker,
         max_spill,
-        sd06: matches!(target, 0x5A34_0120 | 0x5A00_9620),
+        sd06: target & 0xff == 0x20,
     })
+}
+
+/// SD06 receivers use assigned IDs rather than hashes of the environment name.
+pub fn sd06_environment(target: u32) -> Option<String> {
+    let profile = gp_profile(target).filter(|p| p.sd06)?;
+    let prefix = match profile.hw {
+        "RAK4631" => "RAK_4631",
+        hw => hw,
+    };
+    Some(format!("{prefix}_repeater_sd06"))
 }
 
 #[derive(PartialEq)]
@@ -117,6 +152,7 @@ enum GpStorage {
     Packed,
     PackedRam,
     RecoveryRam,
+    Removable,
 }
 
 impl GpStorage {
@@ -127,19 +163,28 @@ impl GpStorage {
             }
             Self::Packed => matches!(spill, 0 | PACKED_SPILL),
             Self::PackedRam => matches!(spill, 0 | PACKED_RAM),
+            Self::Removable => {
+                matches!(spill, 0 | PACKED_RAM) || spill == profile.max_spill + LOW_RAM
+            }
             Self::RecoveryRam => matches!(spill, 0 | ZEPHYR_RAM | LOAN_RAM),
         }
     }
 }
 
 fn gp_image(image: &[u8], profile: &GpProfile) -> Result<Option<GpStorage>> {
+    let v7 = profile.max_spill == GP38_SPILL;
+    let limit = if v7 { 688 * 1024 } else { GP_APP_LIMIT };
     let layout = Nrf52Layout {
-        app_base: NRF52_APP_BASE_S140_V6,
+        app_base: if v7 {
+            NRF52_APP_BASE_S140_V7
+        } else {
+            NRF52_APP_BASE_S140_V6
+        },
         linked_app_end: NRF52_APP_END,
         stage_ceiling: NRF52_APP_END,
         flags: NRF52_LAYOUT_FLAG_HYBRID_RAM,
     };
-    if image.len() > GP_APP_LIMIT || parse_nrf52_layout(image)? != Some(layout) {
+    if image.len() > limit || parse_nrf52_layout(image)? != Some(layout) {
         return Ok(None);
     }
     let body = &image[..image.len() - ENDF_LEN - NRF52_LAYOUT_LEN];
@@ -152,8 +197,13 @@ fn gp_image(image: &[u8], profile: &GpProfile) -> Result<Option<GpStorage>> {
     }
     if profile.sd06 {
         return Ok(
-            (!has(b"MCRFPK04") && !has(b"MCRFPK05") && !has(b"MCRFLR20"))
-                .then_some(GpStorage::PackedRam),
+            (!has(b"MCRFPK04") && !has(b"MCRFPK05") && !has(b"MCRFLR20")).then_some(
+                if body.ends_with(b"MCRFRM01") {
+                    GpStorage::Removable
+                } else {
+                    GpStorage::PackedRam
+                },
+            ),
         );
     }
     let packable = profile.hw == "RAK_3401" || profile.hw == "Heltec_t096";
@@ -205,7 +255,13 @@ pub fn build_with_staging_limits(
         ensure!(
             matches!(
                 preapp_spill,
-                GP24_SPILL | GP37_SPILL | PACKED_SPILL | PACKED_RAM | ZEPHYR_RAM | LOAN_RAM
+                GP24_SPILL
+                    | GP37_SPILL
+                    | PACKED_SPILL
+                    | PACKED_RAM
+                    | ZEPHYR_RAM
+                    | LOAN_RAM
+                    | LOAN_RAM_V7
             ) && (2 * NRF52_INPLACE_SEGMENT..=8 * NRF52_INPLACE_SEGMENT).contains(&spill)
                 && spill % NRF52_INPLACE_SEGMENT == 0,
             "preapp spill requires a supported live estimate and 2-8 settings spill pages"
@@ -240,8 +296,12 @@ pub fn build_with_staging_limits(
                 && from.target_id == to.target_id
                 && from.hw_id == to.hw_id
                 && storage.as_ref().is_some_and(|s| s.allows(preapp_spill, &profile))
-                && storage == gp_image(&o.fw, &profile)?,
-            "preapp spill requires matching GP24/GP37 internal hybrid images at 0x26000, up to 696 KiB each including EndF"
+                && if profile.sd06 {
+                    gp_image(&o.fw, &profile)?.is_some_and(|s| s.allows(preapp_spill, &profile))
+                } else {
+                    storage == gp_image(&o.fw, &profile)?
+                },
+            "preapp spill requires matching GP24/GP37 internal hybrid images within the S140 application limit including EndF"
         );
     }
     if let Some(kib) = rak_qspi_kib {

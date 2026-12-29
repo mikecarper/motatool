@@ -121,6 +121,33 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
         sign_seed: Some(seed),
         ..opts(fw, base)
     };
+    for (hw, tid, app_base, full) in [
+        ("RAK4631", 0x5A46_3120, NRF52_APP_BASE_S140_V6, 172032),
+        ("t1000e", 0x5A10_0020, NRF52_APP_BASE_S140_V7, 176128),
+    ] {
+        let geometry = Nrf52Layout { app_base, ..layout };
+        let old = image(hw, tid, geometry, b"MCRFSD37 MCRFPK06", 2048);
+        let mut body = vec![3; 2048 - 80];
+        body[..17].copy_from_slice(b"MCRFSD37 MCRFPK06");
+        body[2048 - 88..].copy_from_slice(b"MCRFRM01");
+        body.extend_from_slice(&build_nrf52_layout(geometry).unwrap());
+        let id = FwIdent {
+            target_id: tid,
+            hw_id: hw.into(),
+            ..ident()
+        };
+        let current = ensure_endf(&body, &id).0;
+        let pair = signed(current.clone(), current.clone());
+        for spill in [69632, full] {
+            let built = build_with_staging_limits(&pair, 8192, spill, None).unwrap();
+            assert!(motatool::verify(&built.bytes).is_empty());
+        }
+        let wrong = if full == 172032 { 176128 } else { 172032 };
+        assert!(build_with_staging_limits(&pair, 8192, wrong, None).is_err());
+        for mixed in [signed(old.clone(), current.clone()), signed(current, old)] {
+            assert!(build_with_staging_limits(&mixed, 8192, full, None).is_err());
+        }
+    }
     for (hw, tid) in [("RAK_3401", 0x5A34_0120), ("Heltec_t096", 0x5A00_9620)] {
         let a = image(hw, tid, layout, b"MCRFSD37 MCRFPK06", 2048);
         let mut pair = signed(a.clone(), a.clone());
