@@ -138,7 +138,16 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
             assert!(motatool::verify(&built.bytes).is_empty());
         }
         pair.sign_seed = None;
-        assert!(build(&pair).is_err());
+        if std::process::Command::new("upkr")
+            .arg("--help")
+            .output()
+            .is_ok()
+        {
+            let unsigned = build(&pair).unwrap();
+            assert_eq!(unsigned.manifest.codec_id, 3);
+            assert!(!unsigned.manifest.is_signed());
+            assert!(motatool::verify(&unsigned.bytes).is_empty());
+        }
         pair.sign_seed = Some(seed);
         pair.base = Some(image(hw, tid, layout, b"MCRFSD37 MCRFPK05", 2048));
         assert!(build(&pair).is_err());
@@ -185,7 +194,11 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
             built.staging_capacity.unwrap() - ordinary.staging_capacity.unwrap(),
             8192 + spill
         );
-        assert!(build(&opts(make(layout), make(layout))).is_err());
+        let unsigned = opts(make(layout), make(layout));
+        let unsigned_build = build(&unsigned).unwrap();
+        assert!(!unsigned_build.manifest.is_signed());
+        assert!(motatool::verify(&unsigned_build.bytes).is_empty());
+        assert_eq!(matched(&unsigned).unwrap().bytes, unsigned_build.bytes);
         assert!(motatool::verify(&built.bytes).is_empty());
         assert!(build_with_staging_limits(&o, 32768, spill, None).is_ok());
         if spill == 151552 {
@@ -215,7 +228,6 @@ fn preapp_spill_requires_the_matched_internal_hybrid_profile() {
             assert!(build_with_staging_limits(&o, settings, preapp, None).is_err());
         }
         assert!(build_with_staging_limits(&o, 8192, spill, Some(2048)).is_err());
-        assert!(matched(&opts(make(layout), make(layout))).is_ok());
         o.force = true;
         assert!(matched(&o).is_err());
         o.force = false;
@@ -356,13 +368,20 @@ fn signed_upkr_uses_the_installed_layout_on_internal_sd_and_qspi() {
         let mut pair = opts(b, a);
         let plain = build(&pair).unwrap();
         pair.patch_type = PatchType::InPlaceUpkr;
-        assert!(build(&pair).is_err());
-        pair.sign_seed = Some([9; 32]);
-        if std::process::Command::new("upkr")
+        let has_upkr = std::process::Command::new("upkr")
             .arg("--help")
             .output()
-            .is_ok()
-        {
+            .is_ok();
+        if has_upkr {
+            let unsigned = build(&pair).unwrap();
+            assert_eq!(unsigned.manifest.codec_id, 3);
+            assert!(!unsigned.manifest.is_signed());
+            assert_eq!(unsigned.inplace_memory, plain.inplace_memory);
+            assert_eq!(unsigned.manifest.image_hash, plain.manifest.image_hash);
+            assert!(motatool::verify(&unsigned.bytes).is_empty());
+        }
+        pair.sign_seed = Some([9; 32]);
+        if has_upkr {
             let packed = build(&pair).unwrap();
             assert_eq!(packed.manifest.codec_id, 3);
             assert_eq!(packed.inplace_memory, plain.inplace_memory);
