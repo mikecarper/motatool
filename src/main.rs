@@ -51,6 +51,24 @@ enum CliBootloaderBoard {
     HeltecMeshTowerV2,
     #[value(name = "heltec_mesh_tower_v2_sdcard")]
     HeltecMeshTowerV2Sdcard,
+    #[value(name = "gat562_mesh_watch13")]
+    Gat562MeshWatch13,
+    #[value(name = "heltec_mesh_pocket_v2")]
+    HeltecMeshPocketV2,
+    #[value(name = "heltec_mesh_solar")]
+    HeltecMeshSolar,
+    #[value(name = "heltec_rc52")]
+    HeltecRc52,
+    #[value(name = "lilygo_t_impulse_plus")]
+    LilygoTImpulsePlus,
+    #[value(name = "lilygo_techo_card")]
+    LilygoTechoCard,
+    #[value(name = "meshtiny")]
+    MeshTiny,
+    #[value(name = "muzi_base")]
+    MuziBase,
+    #[value(name = "nano_g2_ultra")]
+    NanoG2Ultra,
     #[value(name = "heltec_mesh_pocket")]
     HeltecMeshPocket,
     #[value(name = "heltec_t096")]
@@ -112,6 +130,15 @@ impl CliBootloaderBoard {
             Self::HeltecMeshTowerV2 | Self::HeltecMeshTowerV2Sdcard => {
                 BootloaderBoard::HeltecMeshTowerV2
             }
+            Self::Gat562MeshWatch13 => BootloaderBoard::Gat562MeshWatch13,
+            Self::HeltecMeshPocketV2 => BootloaderBoard::HeltecMeshPocketV2,
+            Self::HeltecMeshSolar => BootloaderBoard::HeltecMeshSolar,
+            Self::HeltecRc52 => BootloaderBoard::HeltecRc52,
+            Self::LilygoTImpulsePlus => BootloaderBoard::LilygoTImpulsePlus,
+            Self::LilygoTechoCard => BootloaderBoard::LilygoTechoCard,
+            Self::MeshTiny => BootloaderBoard::MeshTiny,
+            Self::MuziBase => BootloaderBoard::MuziBase,
+            Self::NanoG2Ultra => BootloaderBoard::NanoG2Ultra,
             Self::HeltecMeshPocket => BootloaderBoard::HeltecMeshPocket,
             Self::HeltecT096 => BootloaderBoard::HeltecT096,
             Self::HeltecT1 => BootloaderBoard::HeltecT1,

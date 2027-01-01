@@ -62,6 +62,15 @@ pub enum BootloaderBoard {
     XiaoNrf52840BleSense,
     Gat562,
     HeltecMeshTowerV2,
+    Gat562MeshWatch13,
+    HeltecMeshPocketV2,
+    HeltecMeshSolar,
+    HeltecRc52,
+    LilygoTImpulsePlus,
+    LilygoTechoCard,
+    MeshTiny,
+    MuziBase,
+    NanoG2Ultra,
     HeltecMeshPocket,
     HeltecT096,
     HeltecT1,
@@ -89,11 +98,20 @@ pub enum BootloaderBoard {
     WiscoreRak4631W25q16,
 }
 
-pub const BOOTLOADER_BOARDS: [BootloaderBoard; 29] = [
+pub const BOOTLOADER_BOARDS: [BootloaderBoard; 38] = [
     BootloaderBoard::XiaoNrf52840Ble,
     BootloaderBoard::XiaoNrf52840BleSense,
     BootloaderBoard::Gat562,
     BootloaderBoard::HeltecMeshTowerV2,
+    BootloaderBoard::Gat562MeshWatch13,
+    BootloaderBoard::HeltecMeshPocketV2,
+    BootloaderBoard::HeltecMeshSolar,
+    BootloaderBoard::HeltecRc52,
+    BootloaderBoard::LilygoTImpulsePlus,
+    BootloaderBoard::LilygoTechoCard,
+    BootloaderBoard::MeshTiny,
+    BootloaderBoard::MuziBase,
+    BootloaderBoard::NanoG2Ultra,
     BootloaderBoard::HeltecMeshPocket,
     BootloaderBoard::HeltecT096,
     BootloaderBoard::HeltecT1,
@@ -132,15 +150,22 @@ pub struct BootloaderCompatibility {
 impl BootloaderBoard {
     pub const fn board_id(self) -> u32 {
         match self {
+            Self::MuziBase => 0x239A_0081,
+            Self::NanoG2Ultra => 0x4251_8695,
             Self::XiaoNrf52840Ble => XIAO_BASE,
             Self::XiaoNrf52840BleSense => XIAO_SENSE,
             Self::HeltecMeshTowerV2
+            | Self::HeltecMeshPocketV2
+            | Self::HeltecMeshSolar
+            | Self::HeltecRc52
             | Self::HeltecMeshPocket
             | Self::HeltecT096
             | Self::HeltecT1
             | Self::HeltecT114 => 0x239A_0071,
             Self::KeepteenLt1 | Self::PromicroNrf52840 => 0x239A_00B3,
             Self::Gat562
+            | Self::Gat562MeshWatch13
+            | Self::MeshTiny
             | Self::LilygoTecho
             | Self::WiscoreRak3401Rak13302W25q16
             | Self::WiscoreRak4631BoardRak15001SlotC
@@ -155,6 +180,8 @@ impl BootloaderBoard {
             Self::SensecapSolarP1 => 0x2886_0044,
             Self::WioTrackerL1 => 0x2886_1667,
             Self::ThinknodeM3
+            | Self::LilygoTImpulsePlus
+            | Self::LilygoTechoCard
             | Self::LilygoTechoLite
             | Self::Pca10056
             | Self::ThinknodeM1
@@ -168,6 +195,15 @@ impl BootloaderBoard {
             Self::XiaoNrf52840BleSense => "xiao_nrf52840_ble_sense",
             Self::Gat562 => "gat562",
             Self::HeltecMeshTowerV2 => "heltec_mesh_tower_v2",
+            Self::Gat562MeshWatch13 => "gat562_mesh_watch13",
+            Self::HeltecMeshPocketV2 => "heltec_mesh_pocket_v2",
+            Self::HeltecMeshSolar => "heltec_mesh_solar",
+            Self::HeltecRc52 => "heltec_rc52",
+            Self::LilygoTImpulsePlus => "lilygo_t_impulse_plus",
+            Self::LilygoTechoCard => "lilygo_techo_card",
+            Self::MeshTiny => "meshtiny",
+            Self::MuziBase => "muzi_base",
+            Self::NanoG2Ultra => "nano_g2_ultra",
             Self::HeltecMeshPocket => "heltec_mesh_pocket",
             Self::HeltecT096 => "heltec_t096",
             Self::HeltecT1 => "heltec_t1",
@@ -201,6 +237,15 @@ impl BootloaderBoard {
             Self::XiaoNrf52840Ble | Self::XiaoNrf52840BleSense => "XIAO_DFU",
             Self::Gat562 => "GAT562_DFU",
             Self::HeltecMeshTowerV2 => "TOWER_V2_OTA",
+            Self::Gat562MeshWatch13 => "GATW13_DFU",
+            Self::HeltecMeshPocketV2 => "MESH_PKT_V2_OTA",
+            Self::HeltecMeshSolar => "SOLARINT_DFU",
+            Self::HeltecRc52 => "RC52_DFU",
+            Self::LilygoTImpulsePlus => "LTIMP_DFU",
+            Self::LilygoTechoCard => "LTECARD_DFU",
+            Self::MeshTiny => "MT001_DFU",
+            Self::MuziBase => "MUZIB_DFU",
+            Self::NanoG2Ultra => "NANOG2_DFU",
             Self::HeltecMeshPocket => "MESH_POCKET_OTA",
             Self::HeltecT096 => "T096_DFU",
             Self::HeltecT1 => "T1_DFU",
@@ -233,6 +278,12 @@ impl BootloaderBoard {
         match self {
             Self::XiaoNrf52840Ble
             | Self::XiaoNrf52840BleSense
+            | Self::Gat562MeshWatch13
+            | Self::LilygoTImpulsePlus
+            | Self::LilygoTechoCard
+            | Self::MeshTiny
+            | Self::MuziBase
+            | Self::NanoG2Ultra
             | Self::LilygoTecho
             | Self::LilygoTechoLite
             | Self::Pca10056
@@ -417,6 +468,15 @@ pub fn bootloader_version_str(version: u32) -> String {
 }
 
 const INTERNAL_IDENTITIES: &[(u32, &str)] = &[
+    (0x239A_0029, "GATW13_DFU"),
+    (0x239A_0071, "MESH_PKT_V2_OTA"),
+    (0x239A_0071, "SOLARINT_DFU"),
+    (0x239A_0071, "RC52_DFU"),
+    (0x239A_00DA, "LTIMP_DFU"),
+    (0x239A_00DA, "LTECARD_DFU"),
+    (0x239A_0029, "MT001_DFU"),
+    (0x239A_0081, "MUZIB_DFU"),
+    (0x4251_8695, "NANOG2_DFU"),
     (0x239A_0029, "GAT562_DFU"),
     (0x239A_0071, "TOWER_V2_OTA"),
     (0x239A_0071, "T096_DFU"),
@@ -860,6 +920,12 @@ fn qualified_storage(board_id: u32, name: &str) -> &'static [u8] {
     } else if matches!(
         (board_id, name),
         (0x239A_0029, "LGTE_DFU")
+            | (0x239A_0029, "GATW13_DFU")
+            | (0x239A_00DA, "LTIMP_DFU")
+            | (0x239A_00DA, "LTECARD_DFU")
+            | (0x239A_0029, "MT001_DFU")
+            | (0x239A_0081, "MUZIB_DFU")
+            | (0x4251_8695, "NANOG2_DFU")
             | (0x239A_00DA, "LTEL_DFU")
             | (0x239A_00DA, "N056_DFU")
             | (0x2886_0044, "SCAP_DFU")
